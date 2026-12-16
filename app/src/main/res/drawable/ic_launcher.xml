@@ -1,0 +1,39 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Blue rounded-square background -->
+    <path
+        android:fillColor="#1D6FF2"
+        android:pathData="M0,0h108v108h-108z"/>
+    <!-- White compass dial -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,12a42,42 0,1 1,0.1 0z"/>
+    <path
+        android:fillColor="#E2E8F0"
+        android:pathData="M54,18a36,36 0,1 1,0.1 0z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,21a33,33 0,1 1,0.1 0z"/>
+    <!-- Cardinal ticks -->
+    <path
+        android:strokeColor="#334155"
+        android:strokeWidth="3"
+        android:pathData="M54,24v7M54,77v7M24,54h7M77,54h7"/>
+    <!-- North needle (red) and south needle (grey) -->
+    <path
+        android:fillColor="#D32F2F"
+        android:pathData="M54,26 L62,54 L46,54 Z"/>
+    <path
+        android:fillColor="#64748B"
+        android:pathData="M54,82 L62,54 L46,54 Z"/>
+    <!-- Centre hub -->
+    <path
+        android:fillColor="#0F172A"
+        android:pathData="M54,47a7,7 0,1 1,0.1 0z"/>
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,51a3,3 0,1 1,0.1 0z"/>
+</vector>

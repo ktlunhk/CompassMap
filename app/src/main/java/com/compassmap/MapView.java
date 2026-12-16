@@ -1,0 +1,749 @@
+package com.compassmap;
+
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
+import android.util.AttributeSet;
+import android.util.LruCache;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
+import android.view.View;
+
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+// A small slippy-map view with no external library:
+//  - OpenStreetMap tiles (needs internet the first time an area is viewed,
+//    tiles are then cached on disk in the app cache folder)
+//  - one-finger drag to pan, pinch to zoom, double-tap to zoom in
+//  - long-press to drop a spot, tap a pin to open it
+//  - blue dot + accuracy circle + heading cone for the current location
+// Plain Java: plain Java, no lambdas.
+public class MapView extends View {
+
+    public interface MapListener {
+        void onMapDragged();
+        void onLongPress(double lat, double lon);
+        void onSpotTapped(int index);
+    }
+
+    private static final double MIN_ZOOM = 3.0;
+    private static final double MAX_ZOOM = 19.0;
+    private static final double MAX_LAT = 85.05112878;
+
+    private MapListener listener;
+
+    // Map centre + fractional zoom. Default: Hong Kong, until GPS fixes.
+    private double centerLat = 22.3193;
+    private double centerLon = 114.1694;
+    private double zoom = 16.0;
+    // Tiles are drawn this many times larger than 1:1, so street and
+    // building names on the tiles are bigger and easier to read.
+    // (Normal zoom keeps tile label size constant; this does not.)
+    private float labelScale = 1.6f;
+
+    // Current location (blue dot).
+    private boolean hasCurrent = false;
+    private double curLat = 0;
+    private double curLon = 0;
+    private float curAccuracy = 0; // metres
+    private float heading = 0;
+    private boolean hasHeading = false;
+
+    private ArrayList<Spot> spots = new ArrayList<Spot>();
+    private int selectedIndex = -1;
+    private boolean hasGuide = false;
+    private double guideLat = 0;
+    private double guideLon = 0;
+    // Screen positions of pins from the last draw, for tap hit-testing.
+    private float[] pinX = new float[0];
+    private float[] pinY = new float[0];
+    private boolean[] pinOnScreen = new boolean[0];
+
+    private LruCache<String, Bitmap> tileCache;
+    private final HashSet<String> pending = new HashSet<String>();
+    // Tiles that failed to load, with failure time, so offline use does
+    // not retry the same download on every redraw.
+    private final HashMap<String, Long> failedTiles =
+            new HashMap<String, Long>();
+    private static final long TILE_RETRY_MS = 30000;
+    private static final long TILE_MAX_AGE_MS = 14L * 24 * 3600 * 1000;
+    private static final long TILE_CACHE_MAX_BYTES = 100L * 1024 * 1024;
+    private float lastDrawnHeading = -999f;
+    private ExecutorService executor;
+    private File tileDir;
+
+    private Paint tilePaint;
+    private Paint placeholderPaint;
+    private Paint placeholderLinePaint;
+    private Paint bluePaint;
+    private Paint whitePaint;
+    private Paint accuracyPaint;
+    private Paint conePaint;
+    private Paint pinPaint;
+    private Paint pinRingPaint;
+    private Paint labelPaint;
+    private Paint labelHaloPaint;
+    private Paint attributionPaint;
+    private Paint attributionBgPaint;
+    private Paint shadowPaint;
+    private Paint guideCasingPaint;
+    private Paint crosshairPaint;
+    private Paint guideLinePaint;
+
+    private ScaleGestureDetector scaleDetector;
+    private GestureDetector gestureDetector;
+    private float lastX = 0;
+    private float lastY = 0;
+    private boolean dragging = false;
+    private boolean dragNotified = false;
+    private float downX = 0;
+    private float downY = 0;
+
+    public MapView(Context ctx) {
+        super(ctx);
+        init(ctx);
+    }
+
+    public MapView(Context ctx, AttributeSet attrs) {
+        super(ctx, attrs);
+        init(ctx);
+    }
+
+    private void init(Context ctx) {
+        tileDir = new File(ctx.getCacheDir(), "tiles");
+
+        int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024);
+        int cacheKb = Math.max(4096, maxKb / 8);
+        tileCache = new LruCache<String, Bitmap>(cacheKb) {
+            protected int sizeOf(String key, Bitmap value) {
+                return value.getByteCount() / 1024;
+            }
+        };
+        executor = Executors.newFixedThreadPool(4);
+        executor.execute(new Runnable() {
+            public void run() {
+                pruneTileCache();
+            }
+        });
+
+        tilePaint = new Paint(Paint.FILTER_BITMAP_FLAG);
+        placeholderPaint = new Paint();
+        placeholderPaint.setColor(Color.rgb(232, 224, 216));
+        placeholderLinePaint = new Paint();
+        placeholderLinePaint.setColor(Color.rgb(205, 195, 185));
+        placeholderLinePaint.setStyle(Paint.Style.STROKE);
+
+        bluePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        bluePaint.setColor(Color.rgb(26, 115, 232));
+        bluePaint.setStyle(Paint.Style.FILL);
+
+        whitePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        whitePaint.setColor(Color.WHITE);
+        whitePaint.setStyle(Paint.Style.FILL);
+
+        accuracyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        accuracyPaint.setColor(Color.argb(45, 26, 115, 232));
+        accuracyPaint.setStyle(Paint.Style.FILL);
+
+        conePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        conePaint.setColor(Color.argb(70, 26, 115, 232));
+        conePaint.setStyle(Paint.Style.FILL);
+
+        pinPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pinPaint.setColor(Color.rgb(211, 47, 47));
+        pinPaint.setStyle(Paint.Style.FILL);
+
+        pinRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        pinRingPaint.setColor(Color.rgb(255, 143, 0));
+        pinRingPaint.setStyle(Paint.Style.STROKE);
+        pinRingPaint.setStrokeWidth(dp(3));
+
+        labelPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        labelPaint.setColor(Color.rgb(30, 30, 30));
+        labelPaint.setTextSize(dp(13));
+        labelPaint.setFakeBoldText(true);
+
+        labelHaloPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        labelHaloPaint.setColor(Color.WHITE);
+        labelHaloPaint.setTextSize(dp(13));
+        labelHaloPaint.setFakeBoldText(true);
+        labelHaloPaint.setStyle(Paint.Style.STROKE);
+        labelHaloPaint.setStrokeWidth(dp(3));
+
+        attributionPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        attributionPaint.setColor(Color.rgb(71, 85, 105));
+        attributionPaint.setTextSize(dp(10));
+
+        attributionBgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        attributionBgPaint.setColor(Color.argb(215, 255, 255, 255));
+        attributionBgPaint.setStyle(Paint.Style.FILL);
+
+        shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        shadowPaint.setColor(Color.argb(70, 0, 0, 0));
+        shadowPaint.setStyle(Paint.Style.FILL);
+
+        crosshairPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        crosshairPaint.setColor(Color.argb(90, 71, 85, 105));
+        crosshairPaint.setStrokeWidth(dp(1.5f));
+
+        guideLinePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        guideLinePaint.setColor(Color.argb(200, 255, 143, 0));
+        guideLinePaint.setStyle(Paint.Style.STROKE);
+        guideLinePaint.setStrokeWidth(dp(3.5f));
+        guideLinePaint.setStrokeCap(Paint.Cap.ROUND);
+
+        guideCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        guideCasingPaint.setColor(Color.argb(190, 255, 255, 255));
+        guideCasingPaint.setStyle(Paint.Style.STROKE);
+        guideCasingPaint.setStrokeWidth(dp(7));
+        guideCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+
+        scaleDetector = new ScaleGestureDetector(ctx,
+                new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+                    public boolean onScale(ScaleGestureDetector detector) {
+                        double delta = Math.log(detector.getScaleFactor()) / Math.log(2.0);
+                        zoomAt(detector.getFocusX(), detector.getFocusY(), delta);
+                        return true;
+                    }
+                });
+
+        gestureDetector = new GestureDetector(ctx,
+                new GestureDetector.SimpleOnGestureListener() {
+                    public boolean onDown(MotionEvent e) {
+                        return true;
+                    }
+
+                    public boolean onDoubleTap(MotionEvent e) {
+                        zoomAt(e.getX(), e.getY(), 1.0);
+                        return true;
+                    }
+
+                    public void onLongPress(MotionEvent e) {
+                        double[] ll = screenToLatLon(e.getX(), e.getY());
+                        if (listener != null) listener.onLongPress(ll[0], ll[1]);
+                    }
+
+                    public boolean onSingleTapConfirmed(MotionEvent e) {
+                        int best = -1;
+                        float bestDist = dp(28);
+                        for (int i = 0; i < pinOnScreen.length; i++) {
+                            if (!pinOnScreen[i]) continue;
+                            float dx = e.getX() - pinX[i];
+                            float dy = e.getY() - pinY[i];
+                            float d = (float) Math.sqrt(dx * dx + dy * dy);
+                            if (d < bestDist) {
+                                bestDist = d;
+                                best = i;
+                            }
+                        }
+                        if (best >= 0 && listener != null) {
+                            listener.onSpotTapped(best);
+                            return true;
+                        }
+                        return false;
+                    }
+                });
+    }
+
+    private float dp(float v) {
+        return v * getResources().getDisplayMetrics().density;
+    }
+
+    public void setMapListener(MapListener l) {
+        listener = l;
+    }
+
+    public void setCenter(double lat, double lon) {
+        centerLat = clampLat(lat);
+        centerLon = wrapLon(lon);
+        invalidate();
+    }
+
+    public double getCenterLat() {
+        return centerLat;
+    }
+
+    public double getCenterLon() {
+        return centerLon;
+    }
+
+    public double getZoom() {
+        return zoom;
+    }
+
+    public void setZoom(double z) {
+        zoom = clampZoom(z);
+        invalidate();
+    }
+
+    public float getLabelScale() {
+        return labelScale;
+    }
+
+    public void setLabelScale(float scale) {
+        if (scale < 1.0f) scale = 1.0f;
+        if (scale > 10.0f) scale = 10.0f; // 1000% text zoom max
+        labelScale = scale;
+        invalidate();
+    }
+
+    public void zoomBy(double delta) {
+        zoomAt(getWidth() / 2f, getHeight() / 2f, delta);
+    }
+
+    public void setCurrentLocation(double lat, double lon, float accuracyMetres) {
+        hasCurrent = true;
+        curLat = lat;
+        curLon = lon;
+        curAccuracy = accuracyMetres;
+        invalidate();
+    }
+
+    public void setHeading(float degrees) {
+        heading = degrees;
+        hasHeading = true;
+        if (!hasCurrent) return;
+        float diff = degrees - lastDrawnHeading;
+        while (diff > 180) diff -= 360;
+        while (diff < -180) diff += 360;
+        if (Math.abs(diff) >= 1.0f) {
+            lastDrawnHeading = degrees;
+            invalidate();
+        }
+    }
+
+    public void setGuideTarget(double lat, double lon, boolean active) {
+        if (hasGuide == active && guideLat == lat && guideLon == lon) return;
+        guideLat = lat;
+        guideLon = lon;
+        hasGuide = active;
+        invalidate();
+    }
+
+    public void setSpots(ArrayList<Spot> list, int selected) {
+        spots = list;
+        selectedIndex = selected;
+        pinX = new float[list.size()];
+        pinY = new float[list.size()];
+        pinOnScreen = new boolean[list.size()];
+        invalidate();
+    }
+
+    // ---------- Web Mercator projection ----------
+
+    private double clampLat(double lat) {
+        if (lat > MAX_LAT) return MAX_LAT;
+        if (lat < -MAX_LAT) return -MAX_LAT;
+        return lat;
+    }
+
+    private double wrapLon(double lon) {
+        while (lon > 180.0) lon -= 360.0;
+        while (lon < -180.0) lon += 360.0;
+        return lon;
+    }
+
+    private double clampZoom(double z) {
+        if (z < MIN_ZOOM) return MIN_ZOOM;
+        if (z > MAX_ZOOM) return MAX_ZOOM;
+        return z;
+    }
+
+    private double worldSize(double z) {
+        return 256.0 * Math.pow(2.0, z);
+    }
+
+    private double lonToWorldX(double lon, double z) {
+        return (lon + 180.0) / 360.0 * worldSize(z);
+    }
+
+    private double latToWorldY(double lat, double z) {
+        double s = Math.sin(Math.toRadians(clampLat(lat)));
+        return (0.5 - Math.log((1.0 + s) / (1.0 - s)) / (4.0 * Math.PI)) * worldSize(z);
+    }
+
+    private double worldXToLon(double x, double z) {
+        return wrapLon(x / worldSize(z) * 360.0 - 180.0);
+    }
+
+    private double worldYToLat(double y, double z) {
+        double n = Math.PI * (1.0 - 2.0 * y / worldSize(z));
+        return clampLat(Math.toDegrees(Math.atan(Math.sinh(n))));
+    }
+
+    // Screen point to {lat, lon}. Screen px are scaled by labelScale
+    // relative to world px, so divide the offset back out.
+    private double[] screenToLatLon(float sx, float sy) {
+        double cx = lonToWorldX(centerLon, zoom);
+        double cy = latToWorldY(centerLat, zoom);
+        double wx = cx + (sx - getWidth() / 2.0) / labelScale;
+        double wy = cy + (sy - getHeight() / 2.0) / labelScale;
+        return new double[]{worldYToLat(wy, zoom), worldXToLon(wx, zoom)};
+    }
+
+    // Lat/lon to screen point at tile zoom tz with tile scale, or null-ish via out array.
+    private void latLonToScreen(double lat, double lon, int tz, double scale,
+                                double cx, double cy, float[] out) {
+        double wx = lonToWorldX(lon, tz);
+        double wy = latToWorldY(lat, tz);
+        double dx = wx - cx;
+        double world = worldSize(tz);
+        if (dx > world / 2.0) dx -= world;
+        if (dx < -world / 2.0) dx += world;
+        out[0] = (float) (dx * scale + getWidth() / 2.0);
+        out[1] = (float) ((wy - cy) * scale + getHeight() / 2.0);
+    }
+
+    private void zoomAt(float sx, float sy, double delta) {
+        double[] ll = screenToLatLon(sx, sy);
+        zoom = clampZoom(zoom + delta);
+        double wx = lonToWorldX(ll[1], zoom);
+        double wy = latToWorldY(ll[0], zoom);
+        double cx = wx - (sx - getWidth() / 2.0) / labelScale;
+        double cy = wy - (sy - getHeight() / 2.0) / labelScale;
+        centerLon = worldXToLon(cx, zoom);
+        centerLat = worldYToLat(cy, zoom);
+        invalidate();
+    }
+
+    // ---------- Drawing ----------
+
+    protected void onDraw(Canvas canvas) {
+        super.onDraw(canvas);
+        int w = getWidth();
+        int h = getHeight();
+        if (w == 0 || h == 0) return;
+
+        canvas.drawColor(Color.rgb(232, 224, 216));
+
+        int tz = (int) Math.round(zoom);
+        if (tz < 0) tz = 0;
+        if (tz > 19) tz = 19;
+        double scale = Math.pow(2.0, zoom - tz) * labelScale;
+        double tileSize = 256.0 * scale;
+        double cx = lonToWorldX(centerLon, tz);
+        double cy = latToWorldY(centerLat, tz);
+        int tilesPerSide = 1 << tz;
+
+        double leftWorld = cx - w / (2.0 * scale);
+        double rightWorld = cx + w / (2.0 * scale);
+        double topWorld = cy - h / (2.0 * scale);
+        double bottomWorld = cy + h / (2.0 * scale);
+
+        int txStart = (int) Math.floor(leftWorld / 256.0);
+        int txEnd = (int) Math.floor(rightWorld / 256.0);
+        int tyStart = (int) Math.floor(topWorld / 256.0);
+        int tyEnd = (int) Math.floor(bottomWorld / 256.0);
+        if (tyStart < 0) tyStart = 0;
+        if (tyEnd > tilesPerSide - 1) tyEnd = tilesPerSide - 1;
+
+        RectF dest = new RectF();
+        for (int tx = txStart; tx <= txEnd; tx++) {
+            int wrappedX = ((tx % tilesPerSide) + tilesPerSide) % tilesPerSide;
+            for (int ty = tyStart; ty <= tyEnd; ty++) {
+                float left = (float) ((tx * 256.0 - cx) * scale + w / 2.0);
+                float top = (float) ((ty * 256.0 - cy) * scale + h / 2.0);
+                // +1 px overlap avoids hairline gaps between tiles.
+                dest.set(left, top, left + (float) tileSize + 1, top + (float) tileSize + 1);
+                Bitmap bmp = getTile(tz, wrappedX, ty);
+                if (bmp != null) {
+                    canvas.drawBitmap(bmp, null, dest, tilePaint);
+                } else {
+                    canvas.drawRect(dest, placeholderPaint);
+                    canvas.drawRect(dest, placeholderLinePaint);
+                }
+            }
+        }
+
+        float[] pt = new float[2];
+
+        // Saved spot pins.
+        for (int i = 0; i < spots.size(); i++) {
+            Spot s = spots.get(i);
+            latLonToScreen(s.lat, s.lon, tz, scale, cx, cy, pt);
+            boolean on = pt[0] >= -dp(40) && pt[0] <= w + dp(40)
+                    && pt[1] >= -dp(40) && pt[1] <= h + dp(40);
+            if (i < pinOnScreen.length) {
+                pinX[i] = pt[0];
+                pinY[i] = pt[1] - dp(10);
+                pinOnScreen[i] = on;
+            }
+            if (!on) continue;
+            drawPin(canvas, pt[0], pt[1], i == selectedIndex);
+            if (zoom >= 12 || i == selectedIndex) {
+                String label = s.name;
+                float lx = pt[0] + dp(12);
+                float ly = pt[1] - dp(12);
+                canvas.drawText(label, lx, ly, labelHaloPaint);
+                canvas.drawText(label, lx, ly, labelPaint);
+            }
+        }
+
+        // Guide line from the blue dot to the guided spot.
+        if (hasCurrent && hasGuide) {
+            float[] from = new float[2];
+            float[] to = new float[2];
+            latLonToScreen(curLat, curLon, tz, scale, cx, cy, from);
+            latLonToScreen(guideLat, guideLon, tz, scale, cx, cy, to);
+            canvas.drawLine(from[0], from[1], to[0], to[1], guideCasingPaint);
+            canvas.drawLine(from[0], from[1], to[0], to[1], guideLinePaint);
+        }
+
+        // Current location: accuracy circle, heading cone, blue dot.
+        if (hasCurrent) {
+            latLonToScreen(curLat, curLon, tz, scale, cx, cy, pt);
+            if (curAccuracy > 0) {
+                double metresPerPixel = 156543.03392
+                        * Math.cos(Math.toRadians(curLat)) / Math.pow(2.0, zoom);
+                float radius = (float) (curAccuracy / metresPerPixel * labelScale);
+                if (radius > dp(10)) {
+                    canvas.drawCircle(pt[0], pt[1], radius, accuracyPaint);
+                }
+            }
+            if (hasHeading) {
+                Path cone = new Path();
+                cone.moveTo(pt[0], pt[1]);
+                double a1 = Math.toRadians(heading - 28);
+                double a2 = Math.toRadians(heading + 28);
+                float len = dp(34);
+                cone.lineTo(pt[0] + (float) (Math.sin(a1) * len),
+                        pt[1] - (float) (Math.cos(a1) * len));
+                cone.lineTo(pt[0] + (float) (Math.sin(a2) * len),
+                        pt[1] - (float) (Math.cos(a2) * len));
+                cone.close();
+                canvas.drawPath(cone, conePaint);
+            }
+            canvas.drawCircle(pt[0], pt[1] + dp(1.5f), dp(9), shadowPaint);
+            canvas.drawCircle(pt[0], pt[1], dp(9), whitePaint);
+            canvas.drawCircle(pt[0], pt[1], dp(6.5f), bluePaint);
+        }
+
+        // Small centre crosshair.
+        float ccx = w / 2f;
+        float ccy = h / 2f;
+        canvas.drawLine(ccx - dp(8), ccy, ccx + dp(8), ccy, crosshairPaint);
+        canvas.drawLine(ccx, ccy - dp(8), ccx, ccy + dp(8), crosshairPaint);
+
+        // Required OpenStreetMap attribution, as a pill above the bottom bar.
+        String attribution = "\u00A9 OpenStreetMap contributors";
+        float attrW = attributionPaint.measureText(attribution);
+        RectF attrPill = new RectF(dp(12), h - dp(94),
+                dp(12) + attrW + dp(16), h - dp(74));
+        canvas.drawRoundRect(attrPill, dp(10), dp(10), attributionBgPaint);
+        canvas.drawText(attribution, dp(20), h - dp(80), attributionPaint);
+    }
+
+    private void drawPin(Canvas canvas, float x, float y, boolean selected) {
+        canvas.drawOval(new RectF(x - dp(7), y - dp(3), x + dp(7), y + dp(3)),
+                shadowPaint);
+        if (selected) {
+            canvas.drawCircle(x, y - dp(14), dp(15), pinRingPaint);
+        }
+        Path tail = new Path();
+        tail.moveTo(x - dp(6), y - dp(8));
+        tail.lineTo(x + dp(6), y - dp(8));
+        tail.lineTo(x, y);
+        tail.close();
+        canvas.drawPath(tail, pinPaint);
+        canvas.drawCircle(x, y - dp(14), dp(10), whitePaint);
+        canvas.drawCircle(x, y - dp(14), dp(8), pinPaint);
+        canvas.drawCircle(x, y - dp(14), dp(3), whitePaint);
+    }
+
+    // ---------- Tiles ----------
+
+    private Bitmap getTile(final int z, final int x, final int y) {
+        final String key = z + "/" + x + "/" + y;
+        Bitmap bmp = tileCache.get(key);
+        if (bmp != null) return bmp;
+        synchronized (failedTiles) {
+            Long failedAt = failedTiles.get(key);
+            if (failedAt != null
+                    && System.currentTimeMillis() - failedAt.longValue()
+                            < TILE_RETRY_MS) {
+                return null; // recently failed: do not hammer the network
+            }
+        }
+        synchronized (pending) {
+            if (pending.contains(key)) return null;
+            pending.add(key);
+        }
+        if (executor == null || executor.isShutdown()) {
+            executor = Executors.newFixedThreadPool(4);
+        }
+        try {
+            executor.execute(new Runnable() {
+                public void run() {
+                    try {
+                        Bitmap loaded = loadTile(z, x, y);
+                        if (loaded != null) {
+                            tileCache.put(key, loaded);
+                            postInvalidate();
+                        }
+                    } catch (Exception e) {
+                        // Offline / tile error: leave placeholder, retry on next pan.
+                    } finally {
+                        synchronized (pending) {
+                            pending.remove(key);
+                        }
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            synchronized (pending) {
+                pending.remove(key);
+            }
+        }
+        return null;
+    }
+
+    private Bitmap loadTile(int z, int x, int y) throws Exception {
+        if (!tileDir.exists()) tileDir.mkdirs();
+        File file = new File(tileDir, z + "_" + x + "_" + y + ".png");
+        boolean haveFile = file.exists() && file.length() > 0;
+        if (haveFile) {
+            long age = System.currentTimeMillis() - file.lastModified();
+            if (age < TILE_MAX_AGE_MS) {
+                Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
+                if (bmp != null) return bmp;
+                file.delete(); // corrupt cache entry
+                haveFile = false;
+            }
+        }
+        byte[] bytes = downloadTile(z, x, y);
+        if (bytes != null) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+            if (bmp != null) {
+                FileOutputStream fos = new FileOutputStream(file);
+                fos.write(bytes);
+                fos.close();
+                return bmp;
+            }
+        }
+        if (haveFile) {
+            // Refresh failed (offline): a stale tile beats a blank square.
+            return BitmapFactory.decodeFile(file.getAbsolutePath());
+        }
+        return null;
+    }
+
+    private byte[] downloadTile(int z, int x, int y) throws Exception {
+        URL url = new URL("https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png");
+        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
+        conn.setConnectTimeout(8000);
+        conn.setReadTimeout(10000);
+        conn.setRequestProperty("User-Agent", "CompassMap/1.8 (Android AIDE app)");
+        try {
+            if (conn.getResponseCode() != 200) return null;
+            InputStream in = conn.getInputStream();
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                baos.write(buf, 0, n);
+            }
+            in.close();
+            return baos.toByteArray();
+        } finally {
+            conn.disconnect();
+        }
+    }
+
+    // Keep the on-disk tile cache under the cap, oldest tiles first.
+    private void pruneTileCache() {
+        try {
+            if (!tileDir.exists()) return;
+            File[] files = tileDir.listFiles();
+            if (files == null) return;
+            long total = 0;
+            for (int i = 0; i < files.length; i++) total += files[i].length();
+            if (total <= TILE_CACHE_MAX_BYTES) return;
+            Arrays.sort(files, new Comparator<File>() {
+                public int compare(File a, File b) {
+                    long diff = a.lastModified() - b.lastModified();
+                    if (diff < 0) return -1;
+                    if (diff > 0) return 1;
+                    return 0;
+                }
+            });
+            long target = TILE_CACHE_MAX_BYTES * 4 / 5;
+            for (int i = 0; i < files.length && total > target; i++) {
+                long len = files[i].length();
+                if (files[i].delete()) total -= len;
+            }
+        } catch (Exception e) {
+            // Cache housekeeping must never break the map.
+        }
+    }
+
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        if (executor != null) executor.shutdownNow();
+    }
+
+    // ---------- Touch: drag to pan, pinch / double-tap to zoom ----------
+
+    public boolean onTouchEvent(MotionEvent event) {
+        scaleDetector.onTouchEvent(event);
+        gestureDetector.onTouchEvent(event);
+
+        int action = event.getActionMasked();
+        if (action == MotionEvent.ACTION_DOWN) {
+            lastX = event.getX();
+            lastY = event.getY();
+            downX = event.getX();
+            downY = event.getY();
+            dragging = true;
+            dragNotified = false;
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN
+                || action == MotionEvent.ACTION_POINTER_UP) {
+            // Finger count changed: reset drag anchor so the map does not jump.
+            dragging = false;
+        } else if (action == MotionEvent.ACTION_MOVE) {
+            if (dragging && event.getPointerCount() == 1
+                    && !scaleDetector.isInProgress()) {
+                float dx = event.getX() - lastX;
+                float dy = event.getY() - lastY;
+                lastX = event.getX();
+                lastY = event.getY();
+                if (dx != 0 || dy != 0) {
+                    double cx = lonToWorldX(centerLon, zoom) - dx / labelScale;
+                    double cy = latToWorldY(centerLat, zoom) - dy / labelScale;
+                    centerLon = worldXToLon(cx, zoom);
+                    centerLat = worldYToLat(cy, zoom);
+                    invalidate();
+                    float totalDx = event.getX() - downX;
+                    float totalDy = event.getY() - downY;
+                    if (!dragNotified
+                            && totalDx * totalDx + totalDy * totalDy > dp(10) * dp(10)) {
+                        dragNotified = true;
+                        if (listener != null) listener.onMapDragged();
+                    }
+                }
+            }
+        } else if (action == MotionEvent.ACTION_UP
+                || action == MotionEvent.ACTION_CANCEL) {
+            dragging = false;
+        }
+        return true;
+    }
+}

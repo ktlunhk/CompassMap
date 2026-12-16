@@ -1,0 +1,84 @@
+# Compass Map (AIDE Java project)
+
+Compass + GPS + map app. Plain Java for AIDE: **no AndroidX, no lambdas**,
+minSdk 21, target android-28. Same Gradle layout as PocketServer
+(compileSdk 26, buildTools 26.0.2, gradle plugin 2.3.3).
+
+## Open in AIDE
+Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
+Allow the Location permission when asked.
+
+## Features
+- **Launcher icon**: vector drawable (`res/drawable/ic_launcher.xml`),
+  so the whole project is text and can be pushed/committed as-is.
+- **v1.8 closer default zoom**: first fix, Center, last-known and
+  show-spot now go to zoom 17 (was 16), so OpenStreetMap renders more
+  building and street names by default. Aa still only enlarges the
+  names that the current zoom level includes.
+- **v1.7 review fixes**: edit a spot (rename / move to current location),
+  spots list sorted nearest-first, true-north compass (magnetic declination
+  corrected, so guide turn directions match the map), offline tile retry
+  backoff, tile disk cache capped at 100 MB with 14-day refresh, fewer
+  sensor-driven redraws, "?" help dialog for hidden gestures, and the
+  status pill now says Last known (with age) until a fresh fix arrives.
+- **Bigger street / building names (v1.5)**: tiles are drawn scaled up
+  (160% by default) so map labels are larger; tap the **Aa** button under
+  the zoom +/- to cycle 100% / 160% / 250% / 400% / 650% / 1000%.
+  Long-press **Aa** to reset to 160%. The choice is remembered.
+  Higher values show much less area and tiles get softer / pixelated,
+  which is expected at extreme sizes like 1000%.
+- **Draggable windows (v1.4)**: the save-spot, spots-list, spot-options
+  and delete windows can be dragged around the screen by the handle pill
+  at the top (or the header / empty areas). Buttons, the name field and
+  list scrolling keep their own touches. Double-tap the handle to
+  re-centre the window.
+- **Spots UI (v1.3)**: save / list / options / delete are custom rounded
+  dialogs (pin icon, distance pills, action rows with icons), including a
+  proper empty state. No default Android alert dialogs anywhere.
+- **Draggable compass (v1.3)**: drag the compass dial anywhere on the map;
+  it snaps to the left/right edge when dropped near one and remembers its
+  position across restarts. Double-tap it to reset to the right side.
+- **UI (v1.2)**: floating rounded cards over the map, GPS status pill
+  (searching / fixed / no permission), heading + following chips, compass
+  and zoom controls stacked on the right, bottom action bar with Center as
+  the primary blue button. Still all built in code, no layout XML.
+- **Compass**: dial top-right (accelerometer + magnetometer), heading in
+  degrees + cardinal direction in the top panel. If it says "unreliable",
+  wave the phone in a figure-8 to calibrate.
+- **GPS**: blue dot with accuracy circle and heading cone on the map.
+  Top panel shows latitude, longitude, accuracy, altitude, speed, provider.
+- **Map**: OpenStreetMap tiles drawn by a custom `MapView` (no map library).
+  - Drag with one finger to pan
+  - Pinch with two fingers to zoom, double-tap to zoom in, `+` / `-` buttons
+  - **Center** button (bottom bar): jump back to your location and follow it again
+    (dragging the map turns following off; the button turns blue while following)
+  - Tiles need internet the first time an area is viewed, then they are
+    cached on the phone (app cache folder), so viewed areas work offline.
+- **Share location**: Share button sends your coordinates + a Google Maps
+  link through any app (WhatsApp, email, ...).
+- **Spots**:
+  - **Save** button saves your current location with a name you can edit
+  - **Long-press** anywhere on the map to save a spot at that point
+  - **Spots** button lists saved spots with distance from you; tap one for
+    **Show on map / Share / Delete**
+  - Tapping a red pin on the map opens the same options
+  - Spots are stored in SharedPreferences (`SpotStore.java`), so they
+    survive restarting the app.
+- **Guide me there** (v1.1): pick it from a spot's options and the app
+  walks you back to it — an orange line on the map from the blue dot to
+  the spot, an orange marker on the compass rim (walk so it sits at the
+  top), and a live orange line in the top panel with an arrow, distance,
+  bearing and "turn left/right N°". Tap that orange line to stop.
+
+## Files
+- `MainActivity.java` — UI (built in code, no layout XML), GPS, compass sensors, spots dialogs, sharing
+- `MapView.java` — tile map: projection, tile download + disk cache, drag/pinch/double-tap/long-press, blue dot, pins
+- `CompassView.java` — compass dial drawing
+- `Spot.java`, `SpotStore.java` — saved spot data + storage
+
+## Notes
+- Before the first GPS fix the map shows Hong Kong; it centres on you as
+  soon as a fix arrives. Indoors, GPS can take a while — the network
+  provider usually gives a rough fix first.
+- Map data © OpenStreetMap contributors (attribution is drawn on the map).
+  Please don't bulk-download tiles; normal browsing use is fine.
