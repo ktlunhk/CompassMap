@@ -9,6 +9,10 @@ Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
 Allow the Location permission when asked.
 
 ## Features
+- **v1.10 launcher icon**: map-and-compass combination - cream map
+  panel with roads, river, park, orange route, blue dot and red pin,
+  with the compass dial overlapping bottom-right, all inside the
+  launcher safe zone.
 - **v1.9 launcher icon fix**: the v1.8 vector dial was drawn too large
   and launchers cropped it. The dial now sits inside the centre safe
   zone (radius 31 of 108) with a bolder needle.
