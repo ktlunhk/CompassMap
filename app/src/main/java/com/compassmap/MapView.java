@@ -650,7 +650,7 @@ public class MapView extends View {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "CompassMap/1.8 (Android AIDE app)");
+        conn.setRequestProperty("User-Agent", "CompassMap/1.9 (Android AIDE app)");
         try {
             if (conn.getResponseCode() != 200) return null;
             InputStream in = conn.getInputStream();

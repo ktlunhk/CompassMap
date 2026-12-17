@@ -9,6 +9,9 @@ Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
 Allow the Location permission when asked.
 
 ## Features
+- **v1.9 launcher icon fix**: the v1.8 vector dial was drawn too large
+  and launchers cropped it. The dial now sits inside the centre safe
+  zone (radius 31 of 108) with a bolder needle.
 - **Launcher icon**: vector drawable (`res/drawable/ic_launcher.xml`),
   so the whole project is text and can be pushed/committed as-is.
 - **v1.8 closer default zoom**: first fix, Center, last-known and
