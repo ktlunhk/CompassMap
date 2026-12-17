@@ -3,8 +3,8 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Blue background; launchers mask the edges, so the map and compass
-         are kept inside the centre safe zone (about 24 to 84). -->
+    <!-- Blue background. The pattern is drawn large, nearly edge to edge,
+         because launchers inset legacy vector icons when masking them. -->
     <path
         android:fillColor="#1D6FF2"
         android:pathData="M0,0h108v108h-108z"/>
@@ -12,76 +12,76 @@
     <!-- Map panel (top-left): cream sheet with a folded corner -->
     <path
         android:fillColor="#FEF3C7"
-        android:pathData="M28,24h34l10,10v36h-44z"/>
+        android:pathData="M10,6h52l16,16v58h-68z"/>
     <path
         android:fillColor="#F59E0B"
-        android:pathData="M62,24v10h10z"/>
+        android:pathData="M62,6v16h16z"/>
     <!-- Park patch on the map -->
     <path
         android:fillColor="#86EFAC"
-        android:pathData="M28,52h15v18h-15z"/>
+        android:pathData="M10,50h24v30h-24z"/>
     <!-- River -->
     <path
         android:strokeColor="#38BDF8"
-        android:strokeWidth="4"
+        android:strokeWidth="6"
         android:strokeLineCap="round"
-        android:pathData="M30,32 C40,38 44,44 56,46"/>
+        android:pathData="M13,18 C28,27 34,35 52,38"/>
     <!-- Roads -->
     <path
         android:strokeColor="#FFFFFF"
-        android:strokeWidth="4.5"
+        android:strokeWidth="7"
         android:strokeLineCap="round"
-        android:pathData="M28,44h44M44,24v46"/>
+        android:pathData="M10,40h68M36,6v74"/>
     <path
         android:strokeColor="#CBD5E1"
-        android:strokeWidth="1.6"
-        android:pathData="M28,44h44M44,24v46"/>
+        android:strokeWidth="2.4"
+        android:pathData="M10,40h68M36,6v74"/>
     <!-- Orange route to a blue location dot -->
     <path
         android:strokeColor="#F97316"
-        android:strokeWidth="3.2"
+        android:strokeWidth="5"
         android:strokeLineCap="round"
         android:strokeLineJoin="round"
-        android:pathData="M34,64 L44,56 L44,44 L58,36"/>
+        android:pathData="M20,68 L36,56 L36,40 L56,28"/>
     <path
         android:fillColor="#2563EB"
-        android:pathData="M34,60.5a3.5,3.5 0,1 1,0.1 0z"/>
+        android:pathData="M20,64.8a3.2,3.2 0,1 1,0.1 0z"/>
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M34,62.2a1.8,1.8 0,1 1,0.1 0z"/>
+        android:pathData="M20,66.4a1.6,1.6 0,1 1,0.1 0z"/>
     <!-- Red destination pin -->
     <path
         android:fillColor="#D32F2F"
-        android:pathData="M58,28a5,5 0,1 1,0.1 0z M54.5,31 L58,38 L61.5,31 Z"/>
+        android:pathData="M56,16.5a7.5,7.5 0,1 1,0.1 0z M51,21 L56,31 L61,21 Z"/>
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M58,30.8a2.2,2.2 0,1 1,0.1 0z"/>
+        android:pathData="M56,20.8a3.2,3.2 0,1 1,0.1 0z"/>
 
     <!-- Compass dial overlapping the map (bottom-right) -->
     <path
         android:fillColor="#0F172A"
-        android:pathData="M66,45a21,21 0,1 1,0.1 0z"/>
+        android:pathData="M72,41a31,31 0,1 1,0.1 0z"/>
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M66,47.5a18.5,18.5 0,1 1,0.1 0z"/>
+        android:pathData="M72,44.5a27.5,27.5 0,1 1,0.1 0z"/>
     <!-- Cardinal ticks -->
     <path
         android:strokeColor="#334155"
-        android:strokeWidth="2.4"
+        android:strokeWidth="3.6"
         android:strokeLineCap="round"
-        android:pathData="M66,50v4M66,78v4M48,66h4M80,66h4"/>
+        android:pathData="M72,48v6M72,90v6M45,72h6M93,72h6"/>
     <!-- North needle (red) and south needle (grey) -->
     <path
         android:fillColor="#D32F2F"
-        android:pathData="M66,52 L70.5,66 L61.5,66 Z"/>
+        android:pathData="M72,51 L79,72 L65,72 Z"/>
     <path
         android:fillColor="#64748B"
-        android:pathData="M66,80 L70.5,66 L61.5,66 Z"/>
+        android:pathData="M72,93 L79,72 L65,72 Z"/>
     <!-- Centre hub -->
     <path
         android:fillColor="#0F172A"
-        android:pathData="M66,62.5a3.5,3.5 0,1 1,0.1 0z"/>
+        android:pathData="M72,67.5a4.5,4.5 0,1 1,0.1 0z"/>
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M66,64.5a1.5,1.5 0,1 1,0.1 0z"/>
+        android:pathData="M72,70.2a1.8,1.8 0,1 1,0.1 0z"/>
 </vector>

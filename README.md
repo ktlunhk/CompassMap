@@ -9,6 +9,9 @@ Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
 Allow the Location permission when asked.
 
 ## Features
+- **v1.11 launcher icon**: same map-and-compass pattern drawn about
+  1.5x larger, nearly edge to edge, because the launcher insets the
+  drawable and the v1.10 pattern rendered too small.
 - **v1.10 launcher icon**: map-and-compass combination - cream map
   panel with roads, river, park, orange route, blue dot and red pin,
   with the compass dial overlapping bottom-right, all inside the
