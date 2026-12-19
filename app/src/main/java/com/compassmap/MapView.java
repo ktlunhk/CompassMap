@@ -102,6 +102,7 @@ public class MapView extends View {
     private Paint bluePaint;
     private Paint whitePaint;
     private Paint accuracyPaint;
+    private Paint accuracyRingPaint;
     private Paint conePaint;
     private Paint pinPaint;
     private Paint pinRingPaint;
@@ -166,8 +167,13 @@ public class MapView extends View {
         whitePaint.setStyle(Paint.Style.FILL);
 
         accuracyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        accuracyPaint.setColor(Color.argb(45, 26, 115, 232));
+        accuracyPaint.setColor(Color.argb(36, 26, 115, 232));
         accuracyPaint.setStyle(Paint.Style.FILL);
+
+        accuracyRingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        accuracyRingPaint.setColor(Color.argb(120, 26, 115, 232));
+        accuracyRingPaint.setStyle(Paint.Style.STROKE);
+        accuracyRingPaint.setStrokeWidth(dp(1.5f));
 
         conePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         conePaint.setColor(Color.argb(70, 26, 115, 232));
@@ -529,7 +535,8 @@ public class MapView extends View {
         // Current location: accuracy circle, heading cone, blue dot.
         if (hasCurrent) {
             bluePaint.setAlpha(locationStale ? 110 : 255);
-            accuracyPaint.setAlpha(locationStale ? 90 : 255);
+            accuracyPaint.setAlpha(locationStale ? 18 : 36);
+            accuracyRingPaint.setAlpha(locationStale ? 60 : 120);
             latLonToScreen(curLat, curLon, tz, scale, cx, cy, pt);
             if (curAccuracy > 0) {
                 double metresPerPixel = 156543.03392
@@ -537,6 +544,7 @@ public class MapView extends View {
                 float radius = (float) (curAccuracy / metresPerPixel * labelScale);
                 if (radius > dp(10)) {
                     canvas.drawCircle(pt[0], pt[1], radius, accuracyPaint);
+                    canvas.drawCircle(pt[0], pt[1], radius, accuracyRingPaint);
                 }
             }
             if (hasHeading) {
@@ -556,7 +564,7 @@ public class MapView extends View {
             canvas.drawCircle(pt[0], pt[1], dp(9), whitePaint);
             canvas.drawCircle(pt[0], pt[1], dp(6.5f), bluePaint);
             bluePaint.setAlpha(255);
-            accuracyPaint.setAlpha(255);
+            accuracyPaint.setAlpha(36);
         }
 
         // Small centre crosshair.
@@ -679,7 +687,7 @@ public class MapView extends View {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "CompassMap/1.13 (Android AIDE app)");
+        conn.setRequestProperty("User-Agent", "CompassMap/1.14 (Android AIDE app)");
         try {
             if (conn.getResponseCode() != 200) return null;
             InputStream in = conn.getInputStream();
