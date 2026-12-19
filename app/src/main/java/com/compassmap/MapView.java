@@ -7,6 +7,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Rect;
 import android.graphics.RectF;
 import android.util.AttributeSet;
 import android.util.LruCache;
@@ -38,6 +39,10 @@ import java.util.concurrent.Executors;
 // Plain Java: plain Java, no lambdas.
 public class MapView extends View {
 
+    public interface CacheCallback {
+        void onCacheDone(int done, int total, int failed);
+    }
+
     public interface MapListener {
         void onMapDragged();
         void onLongPress(double lat, double lon);
@@ -64,6 +69,7 @@ public class MapView extends View {
     private double curLat = 0;
     private double curLon = 0;
     private float curAccuracy = 0; // metres
+    private boolean locationStale = false;
     private float heading = 0;
     private boolean hasHeading = false;
 
@@ -317,6 +323,13 @@ public class MapView extends View {
         invalidate();
     }
 
+    public void setLocationStale(boolean stale) {
+        if (locationStale != stale) {
+            locationStale = stale;
+            invalidate();
+        }
+    }
+
     public void setHeading(float degrees) {
         heading = degrees;
         hasHeading = true;
@@ -466,6 +479,9 @@ public class MapView extends View {
                 Bitmap bmp = getTile(tz, wrappedX, ty);
                 if (bmp != null) {
                     canvas.drawBitmap(bmp, null, dest, tilePaint);
+                } else if (tz > 0 && drawParentTile(canvas, tz, wrappedX, ty, dest)) {
+                    // Lower-zoom parent quadrant shown while the exact
+                    // tile loads (or offline): blurry beats blank.
                 } else {
                     canvas.drawRect(dest, placeholderPaint);
                     canvas.drawRect(dest, placeholderLinePaint);
@@ -490,6 +506,9 @@ public class MapView extends View {
             drawPin(canvas, pt[0], pt[1], i == selectedIndex);
             if (zoom >= 12 || i == selectedIndex) {
                 String label = s.name;
+                if (label.length() > 18) {
+                    label = label.substring(0, 17) + "\u2026";
+                }
                 float lx = pt[0] + dp(12);
                 float ly = pt[1] - dp(12);
                 canvas.drawText(label, lx, ly, labelHaloPaint);
@@ -509,6 +528,8 @@ public class MapView extends View {
 
         // Current location: accuracy circle, heading cone, blue dot.
         if (hasCurrent) {
+            bluePaint.setAlpha(locationStale ? 110 : 255);
+            accuracyPaint.setAlpha(locationStale ? 90 : 255);
             latLonToScreen(curLat, curLon, tz, scale, cx, cy, pt);
             if (curAccuracy > 0) {
                 double metresPerPixel = 156543.03392
@@ -534,6 +555,8 @@ public class MapView extends View {
             canvas.drawCircle(pt[0], pt[1] + dp(1.5f), dp(9), shadowPaint);
             canvas.drawCircle(pt[0], pt[1], dp(9), whitePaint);
             canvas.drawCircle(pt[0], pt[1], dp(6.5f), bluePaint);
+            bluePaint.setAlpha(255);
+            accuracyPaint.setAlpha(255);
         }
 
         // Small centre crosshair.
@@ -595,11 +618,17 @@ public class MapView extends View {
                     try {
                         Bitmap loaded = loadTile(z, x, y);
                         if (loaded != null) {
+                            synchronized (failedTiles) {
+                                failedTiles.remove(key);
+                            }
                             tileCache.put(key, loaded);
                             postInvalidate();
+                        } else {
+                            recordTileFailure(key);
                         }
                     } catch (Exception e) {
-                        // Offline / tile error: leave placeholder, retry on next pan.
+                        // Offline / tile error: back off before retrying.
+                        recordTileFailure(key);
                     } finally {
                         synchronized (pending) {
                             pending.remove(key);
@@ -650,7 +679,7 @@ public class MapView extends View {
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "CompassMap/1.11 (Android AIDE app)");
+        conn.setRequestProperty("User-Agent", "CompassMap/1.13 (Android AIDE app)");
         try {
             if (conn.getResponseCode() != 200) return null;
             InputStream in = conn.getInputStream();
@@ -691,6 +720,103 @@ public class MapView extends View {
             }
         } catch (Exception e) {
             // Cache housekeeping must never break the map.
+        }
+    }
+
+
+    private void recordTileFailure(String key) {
+        synchronized (failedTiles) {
+            failedTiles.put(key, Long.valueOf(System.currentTimeMillis()));
+            if (failedTiles.size() > 512) {
+                long cutoff = System.currentTimeMillis() - TILE_RETRY_MS;
+                java.util.Iterator<java.util.Map.Entry<String, Long>> it =
+                        failedTiles.entrySet().iterator();
+                while (it.hasNext()) {
+                    if (it.next().getValue().longValue() < cutoff) it.remove();
+                }
+            }
+        }
+    }
+
+    // Draw the matching quadrant of the cached parent (z-1) tile.
+    private boolean drawParentTile(Canvas canvas, int z, int x, int y,
+                                   RectF dest) {
+        Bitmap parent = tileCache.get((z - 1) + "/" + (x / 2) + "/" + (y / 2));
+        if (parent == null) return false;
+        int half = parent.getWidth() / 2;
+        int sx = (x % 2) * half;
+        int sy = (y % 2) * half;
+        Rect src = new Rect(sx, sy, sx + half, sy + half);
+        canvas.drawBitmap(parent, src, dest, tilePaint);
+        return true;
+    }
+
+    // Download a small tile set around a point for offline use:
+    // zooms 15/16 radius 1 tile, zoom 17 radius 2 tiles (43 max).
+    // Runs sequentially on the tile executor; callback on the UI thread.
+    public void cacheArea(final double lat, final double lon,
+                          final CacheCallback callback) {
+        final ArrayList<int[]> tiles = new ArrayList<int[]>();
+        int[] zooms = new int[]{15, 16, 17};
+        int[] radii = new int[]{1, 1, 2};
+        for (int i = 0; i < zooms.length; i++) {
+            int z = zooms[i];
+            int side = 1 << z;
+            int cx = (int) Math.floor(lonToWorldX(lon, z) / 256.0);
+            int cy = (int) Math.floor(latToWorldY(lat, z) / 256.0);
+            for (int dx = -radii[i]; dx <= radii[i]; dx++) {
+                for (int dy = -radii[i]; dy <= radii[i]; dy++) {
+                    int ty = cy + dy;
+                    if (ty < 0 || ty >= side) continue;
+                    int tx = ((cx + dx) % side + side) % side;
+                    tiles.add(new int[]{z, tx, ty});
+                }
+            }
+        }
+        if (executor == null || executor.isShutdown()) {
+            executor = Executors.newFixedThreadPool(4);
+        }
+        try {
+            executor.execute(new Runnable() {
+                public void run() {
+                    int done = 0;
+                    int failed = 0;
+                    for (int i = 0; i < tiles.size(); i++) {
+                        int[] t = tiles.get(i);
+                        String key = t[0] + "/" + t[1] + "/" + t[2];
+                        try {
+                            Bitmap bmp = loadTile(t[0], t[1], t[2]);
+                            if (bmp != null) {
+                                synchronized (failedTiles) {
+                                    failedTiles.remove(key);
+                                }
+                                tileCache.put(key, bmp);
+                                done++;
+                            } else {
+                                recordTileFailure(key);
+                                failed++;
+                            }
+                        } catch (Exception e) {
+                            recordTileFailure(key);
+                            failed++;
+                        }
+                    }
+                    final int doneCount = done;
+                    final int failedCount = failed;
+                    final int total = tiles.size();
+                    postInvalidate();
+                    if (callback != null) {
+                        post(new Runnable() {
+                            public void run() {
+                                callback.onCacheDone(doneCount, total,
+                                        failedCount);
+                            }
+                        });
+                    }
+                }
+            });
+        } catch (RuntimeException e) {
+            if (callback != null) callback.onCacheDone(0, tiles.size(), tiles.size());
         }
     }
 

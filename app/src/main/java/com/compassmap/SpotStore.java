@@ -21,12 +21,23 @@ public class SpotStore {
         try {
             JSONArray arr = new JSONArray(s);
             for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.getJSONObject(i);
-                list.add(new Spot(
-                        o.optString("name", "Spot"),
-                        o.optDouble("lat", 0),
-                        o.optDouble("lon", 0),
-                        o.optLong("time", 0)));
+                // One bad entry must not wipe the rest.
+                try {
+                    JSONObject o = arr.getJSONObject(i);
+                    String name = o.optString("name", "Spot");
+                    if (name.length() > 40) name = name.substring(0, 40);
+                    double lat = o.optDouble("lat", Double.NaN);
+                    double lon = o.optDouble("lon", Double.NaN);
+                    if (Double.isNaN(lat) || Double.isNaN(lon)
+                            || lat < -90 || lat > 90
+                            || lon < -180 || lon > 180) {
+                        continue;
+                    }
+                    list.add(new Spot(name, lat, lon,
+                            o.optLong("time", 0)));
+                } catch (Exception e) {
+                    // Skip this entry, keep the others.
+                }
             }
         } catch (Exception e) {
             // Corrupt data: start empty rather than crash.

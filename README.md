@@ -9,6 +9,25 @@ Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
 Allow the Location permission when asked.
 
 ## Features
+- **v1.13 review round**: Go button jumps to pasted coordinates /
+  geo: / Google Maps links (show or save); spots Export / Import via
+  the system file picker (JSON, duplicates skipped); "Cache this
+  area" in spot options downloads a small tile set (zooms 15-17)
+  for offline use; missing tiles fall back to the blurry parent
+  tile instead of blank squares; stale GPS fix turns the status
+  pill amber with its age and dims the blue dot; arrival vibrates
+  once and shows even without a compass heading. Bug fixes: tile
+  failure backoff now actually records failures, turning Location
+  on after the prompt starts updates, compass calibration warning
+  sticks until accuracy recovers, one corrupt spot no longer wipes
+  all spots. Aa button shows its percentage, one zoom-17 rule for
+  Center / show spot / last known / Go, spot names capped at 40
+  chars and map labels ellipsized.
+- **v1.12 launcher icon**: original PNG launcher icons restored
+  (mipmap-*/ic_launcher.png). The vector experiments (v1.8-v1.11)
+  rendered badly on the user's launcher. Note: the GitHub repo still
+  carries the vector icon because the connector push accepts text
+  files only - zip and repo icons differ from this version.
 - **v1.11 launcher icon**: same map-and-compass pattern drawn about
   1.5x larger, nearly edge to edge, because the launcher insets the
   drawable and the v1.10 pattern rendered too small.
