@@ -25,9 +25,8 @@ Allow the Location permission when asked.
   chars and map labels ellipsized.
 - **v1.12 launcher icon**: original PNG launcher icons restored
   (mipmap-*/ic_launcher.png). The vector experiments (v1.8-v1.11)
-  rendered badly on the user's launcher. Note: the GitHub repo still
-  carries the vector icon because the connector push accepts text
-  files only - zip and repo icons differ from this version.
+  rendered badly on the user's launcher. Original PNG icons uploaded to GitHub 2026-12-20 via the website;
+  repo and zip icons match from v1.14.
 - **v1.11 launcher icon**: same map-and-compass pattern drawn about
   1.5x larger, nearly edge to edge, because the launcher insets the
   drawable and the v1.10 pattern rendered too small.
