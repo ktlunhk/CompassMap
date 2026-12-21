@@ -9,6 +9,11 @@ Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
 Allow the Location permission when asked.
 
 ## Features
+- **v1.14**: accuracy circle is semi-transparent again (a stale-fix
+  dimming change had painted it as a solid disc for coarse fixes),
+  with a thin ring; the Aa button is taller so its percentage line
+  is not clipped. Original PNG launcher icons are in both the zip
+  and this repo since 2026-12-20 — zip and repo match.
 - **v1.13 review round**: Go button jumps to pasted coordinates /
   geo: / Google Maps links (show or save); spots Export / Import via
   the system file picker (JSON, duplicates skipped); "Cache this
@@ -37,8 +42,9 @@ Allow the Location permission when asked.
 - **v1.9 launcher icon fix**: the v1.8 vector dial was drawn too large
   and launchers cropped it. The dial now sits inside the centre safe
   zone (radius 31 of 108) with a bolder needle.
-- **Launcher icon**: vector drawable (`res/drawable/ic_launcher.xml`),
-  so the whole project is text and can be pushed/committed as-is.
+- **Launcher icon**: original PNGs (`mipmap-*/ic_launcher.png`,
+  map + compass). The v1.8-v1.11 vector drawable experiments were
+  removed in v1.12.
 - **v1.8 closer default zoom**: first fix, Center, last-known and
   show-spot now go to zoom 17 (was 16), so OpenStreetMap renders more
   building and street names by default. Aa still only enlarges the
