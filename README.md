@@ -18,6 +18,15 @@ v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
 ## Features
+- **v1.16 crash fix / diagnostics**: v1.15 was reported opening and
+  closing at once on a Samsung Galaxy A37 5G (Android 17). Startup
+  hardened (explicit main-looper Handler, system-bar appearance applied
+  after setContentView and guarded, insets listener only relayouts on
+  change and consumes insets, sensor/location/permission calls guarded)
+  and a crash handler now shows the exact stack trace on a readable
+  screen (screenshot or Copy) instead of silently closing; the trace
+  is also saved and shown on next launch if the crash screen cannot
+  start. versionCode 17.
 - **v1.15 Google Play conversion**: targetSdk/compileSdk 36, modern
   Gradle (AGP 8.13.2, namespace, `android:exported`, backup rules),
   edge-to-edge insets so the floating cards clear the status and

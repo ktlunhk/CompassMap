@@ -26,6 +26,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.Looper;
 import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputFilter;
@@ -134,7 +135,8 @@ public class MainActivity extends Activity implements
     private boolean askedEnableGps = false;
     private long lastFixTime = 0; // fresh fixes only, for stale detection
     private boolean locationStale = false;
-    private final Handler staleHandler = new Handler();
+    private final Handler staleHandler =
+            new Handler(Looper.getMainLooper());
     private final Runnable staleRunnable = new Runnable() {
         public void run() {
             checkStaleFix();
@@ -170,18 +172,11 @@ public class MainActivity extends Activity implements
             // and these colours are ignored; the insets listener below
             // keeps the floating cards clear of the system bars, and
             // dark bar icons stay readable over the light map.
-            window.setStatusBarColor(Color.rgb(15, 23, 42));
-            window.setNavigationBarColor(Color.WHITE);
-            if (Build.VERSION.SDK_INT >= 30) {
-                WindowInsetsController controller =
-                        window.getInsetsController();
-                if (controller != null) {
-                    controller.setSystemBarsAppearance(
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
-                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
-                }
+            try {
+                window.setStatusBarColor(Color.rgb(15, 23, 42));
+                window.setNavigationBarColor(Color.WHITE);
+            } catch (Throwable ignored) {
+                // Bar colours are cosmetic; never block startup.
             }
         }
 
@@ -440,16 +435,27 @@ public class MainActivity extends Activity implements
                             right = insets.getSystemWindowInsetRight();
                             bottom = insets.getSystemWindowInsetBottom();
                         }
-                        topParams.setMargins(dp(12) + left, dp(12) + top,
-                                dp(12) + right, 0);
-                        zoomParams.rightMargin = dp(12) + right;
-                        bottomParams.setMargins(dp(12) + left, 0,
-                                dp(12) + right, dp(12) + bottom);
-                        root.requestLayout();
-                        return insets;
+                        int newTop = dp(12) + top;
+                        int newBottom = dp(12) + bottom;
+                        int newLeft = dp(12) + left;
+                        int newRight = dp(12) + right;
+                        if (topParams.topMargin != newTop
+                                || topParams.leftMargin != newLeft
+                                || topParams.rightMargin != newRight
+                                || bottomParams.bottomMargin != newBottom
+                                || zoomParams.rightMargin != newRight) {
+                            topParams.setMargins(newLeft, newTop,
+                                    newRight, 0);
+                            zoomParams.rightMargin = newRight;
+                            bottomParams.setMargins(newLeft, 0,
+                                    newRight, newBottom);
+                            root.requestLayout();
+                        }
+                        return WindowInsets.CONSUMED;
                     }
                 });
         updateRecenterButton();
+        applySystemBarAppearance();
 
         spots = SpotStore.load(this);
         refreshMapSpots();
@@ -473,9 +479,100 @@ public class MainActivity extends Activity implements
         if (hasLocationPermission()) {
             showLastKnown();
         } else if (Build.VERSION.SDK_INT >= 23) {
-            requestPermissions(new String[]{
-                    Manifest.permission.ACCESS_FINE_LOCATION,
-                    Manifest.permission.ACCESS_COARSE_LOCATION}, REQ_LOCATION);
+            try {
+                requestPermissions(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION},
+                        REQ_LOCATION);
+            } catch (Throwable ignored) {
+                // Map still works without location permission.
+            }
+        }
+        showSavedCrashIfAny();
+    }
+
+    // Dark system-bar icons over the light map. Called after
+    // setContentView (the decor view exists by then) and guarded:
+    // some OEM builds throw here, and bar icons must never stop
+    // the app from opening.
+    private void applySystemBarAppearance() {
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            WindowInsetsController controller =
+                    getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController
+                                        .APPEARANCE_LIGHT_NAVIGATION_BARS,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController
+                                        .APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } catch (Throwable ignored) {
+            // Cosmetic only.
+        }
+    }
+
+    // If a previous run crashed and the crash screen could not be
+    // shown then (background-start restrictions), show the saved
+    // trace now so it can be screenshotted instead of lost.
+    private void showSavedCrashIfAny() {
+        try {
+            SharedPreferences prefs = getSharedPreferences(
+                    CompassApp.CRASH_PREFS, Context.MODE_PRIVATE);
+            final String trace = prefs.getString(CompassApp.CRASH_KEY, "");
+            if (trace == null || trace.length() == 0) return;
+            prefs.edit().remove(CompassApp.CRASH_KEY).apply();
+            final Dialog dialog = createDialog();
+            LinearLayout card = dialogCard();
+            card.addView(dialogHeader("\u26A0",
+                    Color.rgb(254, 226, 226), Color.rgb(153, 27, 27),
+                    "Compass Map stopped last time",
+                    "Please screenshot this, or tap Copy and send the text."));
+            TextView traceView = new TextView(this);
+            traceView.setText(trace);
+            traceView.setTextSize(11);
+            traceView.setTypeface(Typeface.MONOSPACE);
+            traceView.setTextColor(Color.rgb(51, 65, 85));
+            traceView.setTextIsSelectable(true);
+            traceView.setPadding(dp(12), dp(12), dp(12), dp(12));
+            traceView.setBackground(roundedBg(
+                    Color.rgb(248, 250, 252), 14, COLOR_STROKE));
+            ScrollView scroll = new ScrollView(this);
+            scroll.addView(traceView);
+            LinearLayout.LayoutParams scrollParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT, dp(320));
+            scrollParams.topMargin = dp(14);
+            card.addView(scroll, scrollParams);
+            Button copy = makeDialogButton("Copy error",
+                    Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                    COLOR_INK, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            android.content.ClipboardManager clipboard =
+                                    (android.content.ClipboardManager)
+                                            getSystemService(
+                                                    Context.CLIPBOARD_SERVICE);
+                            if (clipboard != null) {
+                                clipboard.setPrimaryClip(
+                                        android.content.ClipData.newPlainText(
+                                                "Compass Map crash", trace));
+                                toast("Error copied");
+                            }
+                        }
+                    });
+            Button close = makeDialogButton("Close",
+                    COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            dialog.dismiss();
+                        }
+                    });
+            card.addView(dialogButtonRow(copy, close));
+            showDialog(dialog, card);
+        } catch (Throwable ignored) {
+            // The report screen must never crash the app itself.
         }
     }
 
@@ -2058,18 +2155,26 @@ public class MainActivity extends Activity implements
 
     protected void onResume() {
         super.onResume();
-        if (sensorManager != null) {
-            if (accelSensor != null) {
-                sensorManager.registerListener(this, accelSensor,
-                        SensorManager.SENSOR_DELAY_UI);
+        try {
+            if (sensorManager != null) {
+                if (accelSensor != null) {
+                    sensorManager.registerListener(this, accelSensor,
+                            SensorManager.SENSOR_DELAY_UI);
+                }
+                if (magneticSensor != null) {
+                    sensorManager.registerListener(this, magneticSensor,
+                            SensorManager.SENSOR_DELAY_UI);
+                }
             }
-            if (magneticSensor != null) {
-                sensorManager.registerListener(this, magneticSensor,
-                        SensorManager.SENSOR_DELAY_UI);
-            }
+        } catch (Throwable ignored) {
+            // Compass is a nicety; the map must still open.
         }
-        if (hasLocationPermission()) {
-            startLocationUpdates();
+        try {
+            if (hasLocationPermission()) {
+                startLocationUpdates();
+            }
+        } catch (Throwable ignored) {
+            // Same for location updates.
         }
         staleHandler.removeCallbacks(staleRunnable);
         staleHandler.postDelayed(staleRunnable, 15000);
