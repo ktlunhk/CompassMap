@@ -35,6 +35,12 @@ uploads with your own upload key.
       Never commit the keystore or passwords to the repo.
 
 ## 3. Build the AAB (automatic)
+- [ ] One-time: the workflow file `.github/workflows/build-aab.yml`
+      is in the v1.15 zip but could not be committed by Muse (the
+      GitHub App lacks workflow permission). Add it once via
+      GitHub's website (Add file > Create new file, paste the
+      contents) or ask Muse to upload it in the browser. Same for
+      `docs/play-icon-512.png` (binary, in the zip only).
 - [ ] Every push to main runs .github/workflows/build-aab.yml.
       Open the repo's Actions tab, open the finished run, download
       the "compassmap-aab" artifact — that .aab is what Play accepts.
