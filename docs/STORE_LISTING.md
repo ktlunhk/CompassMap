@@ -1,0 +1,52 @@
+# Google Play store listing — Compass Map
+
+## App name (max 30 characters)
+Compass Map: GPS & Spots
+
+## Short description (max 80 characters)
+Compass, GPS blue dot and offline-cached map. Save spots, find your way back.
+
+## Full description (max 4000 characters)
+Compass Map is a simple, fast compass and GPS map that shows exactly
+where you are and helps you find your way back to places you saved.
+
+• Live compass dial with true-north heading (magnetic declination
+  corrected), draggable anywhere on the map
+• GPS blue dot with accuracy circle and heading cone on an
+  OpenStreetMap map — drag to pan, pinch or double-tap to zoom
+• Center button follows your location; street and building names can
+  be enlarged up to 1000% with the Aa button
+• Save spots where you stand or by long-pressing the map, then use
+  "Guide me there" for a live arrow, distance and turn directions
+  back to the spot — with a vibration when you arrive
+• Go button: paste coordinates, a geo: link or a Google Maps link to
+  jump straight to a place, or save it as a spot
+• Share your location or any saved spot through any app
+• Export and import your spots as a file for backup or a new phone
+• Map tiles are cached on the phone, and "Cache this area" saves a
+  small area around a spot for offline use
+• No account, no ads, no tracking. Your location and spots stay on
+  your device.
+
+Map data © OpenStreetMap contributors.
+
+## Category
+Maps & Navigation (or Tools)
+
+## Tags / keywords
+compass, GPS, map, offline map, saved places, hiking, navigation
+
+## Contact email
+[your email — required on the listing]
+
+## Privacy policy URL
+[host docs/PRIVACY_POLICY.md at a public URL, e.g. GitHub Pages, and
+paste the URL here — required because the app uses location]
+
+## Graphics still needed
+- App icon 512×512: DONE — docs/play-icon-512.png (generated from the
+  original launcher icon; note it is upscaled from 192px, so check it
+  looks sharp enough, or supply a larger original)
+- Feature graphic 1024×500: STILL NEEDED (required)
+- Phone screenshots: STILL NEEDED — at least 2, up to 8
+  (take them on your phone: map + compass, spots list, guide mode)

@@ -1,14 +1,6 @@
-apply plugin: 'com.android.application'
-
-android {
-    compileSdkVersion 26
-    buildToolsVersion "26.0.2"
-
-    defaultConfig {
-        applicationId "com.compassmap"
-        minSdkVersion 21
-        targetSdkVersion 28
-        versionCode 14
-        versionName "1.13"
-    }
+// Top-level build file. The Android Gradle Plugin version is pinned here;
+// the app module applies it. Requires JDK 17 and Gradle 8.13 (see
+// gradle/wrapper/gradle-wrapper.properties).
+plugins {
+    id 'com.android.application' version '8.13.2' apply false
 }

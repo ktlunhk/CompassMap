@@ -1,0 +1,47 @@
+# Privacy Policy — Compass Map
+
+Last updated: 21 December 2026
+
+Compass Map is a compass, GPS and map app. It has no user accounts,
+no advertising and no analytics or tracking of any kind.
+
+## Location
+
+The app asks for location permission so it can show your position on
+the map, your heading, and the direction and distance to spots you
+saved. Your location is processed **on your device only**. It is not
+sent to the developer or to any server operated by the developer, and
+it is not stored except for spots you explicitly save.
+
+## Saved spots
+
+Spots you save (name and coordinates) are stored locally on your
+device. They leave the device only if you choose to share a spot or
+export your spots to a file using the app's Share / Export buttons,
+in which case they go to the app or file you pick.
+
+## Map tiles
+
+Map images are downloaded from OpenStreetMap tile servers
+(tile.openstreetmap.org). Like any web request, this reveals your IP
+address and the map area you are viewing (the tile coordinates) to
+OpenStreetMap's servers. See the OpenStreetMap Foundation privacy
+policy at https://osmfoundation.org/wiki/Privacy_Policy. Downloaded
+tiles are cached on your device so viewed areas work offline.
+
+## Sharing
+
+When you tap Share, the app hands the text (coordinates and a map
+link) to the app you choose, such as a messaging or email app. That
+app's own privacy policy then applies.
+
+## Data deletion
+
+Uninstalling the app deletes your saved spots, preferences and cached
+map tiles from the device. There is no account and no server copy to
+delete.
+
+## Contact
+
+Questions about this policy: [add your contact email here before
+publishing]

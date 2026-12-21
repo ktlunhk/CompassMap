@@ -1,14 +1,30 @@
-# Compass Map (AIDE Java project)
+# Compass Map (Android Java project)
 
-Compass + GPS + map app. Plain Java for AIDE: **no AndroidX, no lambdas**,
-minSdk 21, target android-28. Same Gradle layout as PocketServer
-(compileSdk 26, buildTools 26.0.2, gradle plugin 2.3.3).
+Compass + GPS + map app. Plain Java: **no AndroidX, no lambdas**,
+minSdk 21, compileSdk/targetSdk 36 (Android 16, the Google Play
+requirement), Android Gradle Plugin 8.13.2, Gradle 8.13, JDK 17.
 
-## Open in AIDE
-Unzip, then in AIDE open the `CompassMap` folder as a project and Run.
-Allow the Location permission when asked.
+## Build
+Release bundle for Google Play: push to GitHub and download the
+`compassmap-aab` artifact from the Actions run
+(`.github/workflows/build-aab.yml`), or locally with
+`gradle bundleRelease`. Signing comes from environment variables /
+GitHub secrets — see `docs/PLAY_CHECKLIST.md`. The whole Play
+submission pack (privacy policy, store listing, declarations,
+checklist) is in `docs/`.
+
+Note: this modern Gradle setup no longer builds in old AIDE the way
+v1.14 did. The Java source style is unchanged; GitHub Actions is the
+release build path. Allow the Location permission when asked.
 
 ## Features
+- **v1.15 Google Play conversion**: targetSdk/compileSdk 36, modern
+  Gradle (AGP 8.13.2, namespace, `android:exported`, backup rules),
+  edge-to-edge insets so the floating cards clear the status and
+  navigation bars on Android 15+, GitHub Actions workflow building
+  the signed .aab, and a Play submission pack in `docs/` (privacy
+  policy, store listing, data-safety/declaration answers, checklist,
+  512px store icon). Original PNG launcher icon unchanged.
 - **v1.14**: accuracy circle is semi-transparent again (a stale-fix
   dimming change had painted it as a solid disc for coarse fixes),
   with a thin ring; the Aa button is taller so its percentage line

@@ -1,14 +1,58 @@
-apply plugin: 'com.android.application'
+plugins {
+    id 'com.android.application'
+}
+
+// Release signing is read from environment variables so no keystore or
+// password is ever committed. In GitHub Actions these come from repository
+// secrets (see .github/workflows/build-aab.yml and docs/PLAY_CHECKLIST.md).
+// When the variables are absent the release bundle is built unsigned,
+// which is fine for checking the build but cannot be uploaded to Play.
+def releaseKeystore = System.getenv('COMPASSMAP_KEYSTORE_PATH')
+def hasReleaseKey = releaseKeystore != null && new File(releaseKeystore).exists()
 
 android {
-    compileSdkVersion 26
-    buildToolsVersion "26.0.2"
+    namespace 'com.compassmap'
+    compileSdk 36
 
     defaultConfig {
-        applicationId "com.compassmap"
-        minSdkVersion 21
-        targetSdkVersion 28
-        versionCode 15
-        versionName "1.14"
+        applicationId 'com.compassmap'
+        minSdk 21
+        // Google Play requires new apps to target API 36 (Android 16).
+        targetSdk 36
+        versionCode 16
+        versionName '1.15'
+    }
+
+    signingConfigs {
+        if (hasReleaseKey) {
+            release {
+                storeFile file(releaseKeystore)
+                storePassword System.getenv('COMPASSMAP_KEYSTORE_PASSWORD')
+                keyAlias System.getenv('COMPASSMAP_KEY_ALIAS')
+                keyPassword System.getenv('COMPASSMAP_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            if (hasReleaseKey) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    // The app has no translated resources, so one bundle for all languages.
+    bundle {
+        language {
+            enableSplit = false
+        }
     }
 }

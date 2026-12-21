@@ -8,6 +8,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
@@ -35,6 +36,8 @@ import android.view.MotionEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -63,7 +66,9 @@ import java.util.regex.Pattern;
 //    or +/- buttons to zoom, Recenter button to follow your location again
 //  - Share current location, save spots (current place or long-press the
 //    map), then show / share / delete them from the Spots list
-// Plain Java for AIDE: no lambdas, target android-28.
+// Plain Java, no AndroidX, no lambdas. minSdk 21, targetSdk 36
+// (Google Play requirement from v1.15; release builds run in
+// GitHub Actions, see docs/PLAY_CHECKLIST.md).
 public class MainActivity extends Activity implements
         LocationListener, SensorEventListener, MapView.MapListener,
         View.OnClickListener {
@@ -161,8 +166,23 @@ public class MainActivity extends Activity implements
         super.onCreate(savedInstanceState);
         if (Build.VERSION.SDK_INT >= 21) {
             Window window = getWindow();
+            // On Android 15+ (targetSdk 35+) the app draws edge to edge
+            // and these colours are ignored; the insets listener below
+            // keeps the floating cards clear of the system bars, and
+            // dark bar icons stay readable over the light map.
             window.setStatusBarColor(Color.rgb(15, 23, 42));
             window.setNavigationBarColor(Color.WHITE);
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController controller =
+                        window.getInsetsController();
+                if (controller != null) {
+                    controller.setSystemBarsAppearance(
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS,
+                            WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                    | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+                }
+            }
         }
 
         final FrameLayout root = new FrameLayout(this);
@@ -294,7 +314,7 @@ public class MainActivity extends Activity implements
         guideParams.topMargin = dp(10);
         topPanel.addView(guideText, guideParams);
 
-        FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
+        final FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         topParams.gravity = Gravity.TOP;
@@ -348,7 +368,7 @@ public class MainActivity extends Activity implements
         zoomCard.addView(labelsButton,
                 new LinearLayout.LayoutParams(dp(60), dp(52)));
 
-        FrameLayout.LayoutParams zoomParams = new FrameLayout.LayoutParams(
+        final FrameLayout.LayoutParams zoomParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         zoomParams.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
@@ -387,7 +407,7 @@ public class MainActivity extends Activity implements
         bottomBar.addView(makeButton("\u2691  Spots", ID_SPOTS, false),
                 buttonParams(1.0f));
 
-        FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
+        final FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         bottomParams.gravity = Gravity.BOTTOM;
@@ -395,6 +415,40 @@ public class MainActivity extends Activity implements
         root.addView(bottomBar, bottomParams);
 
         setContentView(root);
+        // Edge to edge (enforced from targetSdk 35): the map fills the
+        // screen, but the top card, zoom card and bottom bar get extra
+        // margins equal to the status / navigation bar insets so they
+        // are never hidden under the system bars.
+        root.setOnApplyWindowInsetsListener(
+                new View.OnApplyWindowInsetsListener() {
+                    public WindowInsets onApplyWindowInsets(View v,
+                            WindowInsets insets) {
+                        int left;
+                        int top;
+                        int right;
+                        int bottom;
+                        if (Build.VERSION.SDK_INT >= 30) {
+                            Insets bars = insets.getInsets(
+                                    WindowInsets.Type.systemBars());
+                            left = bars.left;
+                            top = bars.top;
+                            right = bars.right;
+                            bottom = bars.bottom;
+                        } else {
+                            left = insets.getSystemWindowInsetLeft();
+                            top = insets.getSystemWindowInsetTop();
+                            right = insets.getSystemWindowInsetRight();
+                            bottom = insets.getSystemWindowInsetBottom();
+                        }
+                        topParams.setMargins(dp(12) + left, dp(12) + top,
+                                dp(12) + right, 0);
+                        zoomParams.rightMargin = dp(12) + right;
+                        bottomParams.setMargins(dp(12) + left, 0,
+                                dp(12) + right, dp(12) + bottom);
+                        root.requestLayout();
+                        return insets;
+                    }
+                });
         updateRecenterButton();
 
         spots = SpotStore.load(this);

@@ -1,0 +1,79 @@
+# Google Play publishing checklist — Compass Map
+
+Project state after v1.15: targets API 36 (Android 16), builds an
+Android App Bundle (.aab) via GitHub Actions, original PNG icon,
+privacy policy / listing texts / declarations drafted in docs/.
+What remains is mostly account steps only you can do.
+
+## 1. Developer account (you)
+- [ ] Create a Google Play Console account (one-time US$25) at
+      play.google.com/console — personal account is fine.
+- [ ] Complete identity verification (government ID) and, for
+      personal accounts, Android device verification in the Play
+      Console app.
+- [ ] Note: a new personal account cannot publish publicly until it
+      has run a **closed test with at least 12 testers opted in for
+      14 continuous days**, then applied for production access.
+      Start recruiting testers early — this is the slowest step.
+
+## 2. Upload key and signing (you, one time)
+Play App Signing keeps the real signing key at Google; you sign
+uploads with your own upload key.
+- [ ] Generate an upload keystore. Easiest without a computer: ask
+      Muse to generate it and hand you the file + passwords to store
+      safely, or use Android Studio's "Generate Signed Bundle" wizard
+      on any computer. Command-line equivalent:
+      keytool -genkeypair -v -keystore upload-keystore.jks \
+        -alias upload -keyalg RSA -keysize 2048 -validity 10000
+- [ ] Back up the keystore file and passwords somewhere safe (losing
+      the upload key is recoverable via Play support, but slow).
+- [ ] In GitHub repo ktlunhk/CompassMap: Settings → Secrets and
+      variables → Actions → add secrets:
+      COMPASSMAP_KEYSTORE_BASE64 (base64 of the .jks file),
+      COMPASSMAP_KEYSTORE_PASSWORD, COMPASSMAP_KEY_ALIAS,
+      COMPASSMAP_KEY_PASSWORD.
+      Never commit the keystore or passwords to the repo.
+
+## 3. Build the AAB (automatic)
+- [ ] Every push to main runs .github/workflows/build-aab.yml.
+      Open the repo's Actions tab, open the finished run, download
+      the "compassmap-aab" artifact — that .aab is what Play accepts.
+      (Without the secrets above it is unsigned and Play rejects it.)
+- [ ] Bump versionCode/versionName in app/build.gradle for every
+      upload; Play never accepts the same versionCode twice.
+
+## 4. Store listing (you, texts prepared)
+- [ ] Create the app in Play Console (name from docs/STORE_LISTING.md).
+- [ ] Paste short/full description from docs/STORE_LISTING.md.
+- [ ] Upload docs/play-icon-512.png as the store icon.
+- [ ] Create and upload a feature graphic, 1024×500 (still needed).
+- [ ] Take at least 2 phone screenshots and upload them (still
+      needed): map + compass, spots list, guide mode are good picks.
+- [ ] Host docs/PRIVACY_POLICY.md at a public URL (e.g. GitHub Pages
+      from this repo, or a public gist) after adding your contact
+      email, and paste the URL into the listing. Required because
+      the app uses location.
+
+## 5. Declarations (answers prepared)
+- [ ] Data safety, content rating, ads (none), target audience,
+      app access: use docs/PLAY_DECLARATIONS.md.
+
+## 6. Closed test, then production (you + testers)
+- [ ] Create a closed testing release, upload the signed .aab,
+      add at least 12 testers (email list or Google Group), send
+      them the opt-in link.
+- [ ] Keep 12+ testers opted in for 14 continuous days; collect
+      feedback and fix issues (each fix = new versionCode + new AAB).
+- [ ] Apply for production access in Play Console, answer the
+      questions about your test, then create the production release.
+- [ ] Google review of a first app can take days to a couple of
+      weeks. Fix anything flagged and resubmit.
+
+## Notes
+- AIDE: the modernised Gradle build (AGP 8.13, compileSdk 36) will
+  not build in old AIDE the way the v1.14 project did. Keep v1.14
+  for on-phone AIDE builds if you still want them; the Java source
+  itself is unchanged in style (plain Java, no AndroidX, no
+  lambdas), and GitHub Actions is now the release build path.
+- The debug APK Muse can build for smoke-testing is not the Play
+  upload; only the signed .aab from Actions goes to Play.
