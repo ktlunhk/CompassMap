@@ -43,5 +43,4 @@ delete.
 
 ## Contact
 
-Questions about this policy: [add your contact email here before
-publishing]
+Questions about this policy: ktlunhk@gmail.com
