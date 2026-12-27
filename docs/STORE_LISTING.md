@@ -37,16 +37,21 @@ Maps & Navigation (or Tools)
 compass, GPS, map, offline map, saved places, hiking, navigation
 
 ## Contact email
-[your email — required on the listing]
+ktlunhk@gmail.com
 
 ## Privacy policy URL
-[host docs/PRIVACY_POLICY.md at a public URL, e.g. GitHub Pages, and
-paste the URL here — required because the app uses location]
+https://ktlunhk.github.io/CompassMap/privacy.html
+(committed 2026-12-26 as docs/privacy.html; goes live once GitHub
+Pages is enabled for main /docs — required because the app uses
+location)
 
-## Graphics still needed
+## Graphics
 - App icon 512×512: DONE — docs/play-icon-512.png (generated from the
   original launcher icon; note it is upscaled from 192px, so check it
   looks sharp enough, or supply a larger original)
-- Feature graphic 1024×500: STILL NEEDED (required)
-- Phone screenshots: STILL NEEDED — at least 2, up to 8
-  (take them on your phone: map + compass, spots list, guide mode)
+- Feature graphic 1024×500: DONE — docs/feature-graphic-1024x500.png in the v1.16 zip (docs/play-feature-graphic-1024x500.png in the listing pack)
+  (prepared 2026-12-21 from the original icon; awaiting your approval
+  of the look)
+- Phone screenshots: STILL NEEDED — take 4 on your phone (Play
+  minimum is 2, up to 8; 4+ at 1080px+ unlocks promotional
+  placements): map + compass, Guide me there, Spots list, big Aa labels

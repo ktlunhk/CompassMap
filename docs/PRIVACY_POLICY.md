@@ -1,6 +1,6 @@
 # Privacy Policy — Compass Map
 
-Last updated: 21 December 2026
+Last updated: 26 December 2026
 
 Compass Map is a compass, GPS and map app. It has no user accounts,
 no advertising and no analytics or tracking of any kind.

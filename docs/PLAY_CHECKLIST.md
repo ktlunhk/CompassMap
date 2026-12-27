@@ -1,6 +1,6 @@
 # Google Play publishing checklist — Compass Map
 
-Project state after v1.15: targets API 36 (Android 16), builds an
+Project state after v1.16 (runs on the Samsung A37, confirmed 2026-12-21): targets API 36 (Android 16), builds an
 Android App Bundle (.aab) via GitHub Actions, original PNG icon,
 privacy policy / listing texts / declarations drafted in docs/.
 What remains is mostly account steps only you can do.
@@ -36,7 +36,7 @@ uploads with your own upload key.
 
 ## 3. Build the AAB (automatic)
 - [ ] One-time: the workflow file `.github/workflows/build-aab.yml`
-      is in the v1.15 zip but could not be committed by Muse (the
+      is in the v1.16 zip but could not be committed by Muse (the
       GitHub App lacks workflow permission). Add it once via
       GitHub's website (Add file > Create new file, paste the
       contents) or ask Muse to upload it in the browser. Same for
@@ -52,13 +52,18 @@ uploads with your own upload key.
 - [ ] Create the app in Play Console (name from docs/STORE_LISTING.md).
 - [ ] Paste short/full description from docs/STORE_LISTING.md.
 - [ ] Upload docs/play-icon-512.png as the store icon.
-- [ ] Create and upload a feature graphic, 1024×500 (still needed).
-- [ ] Take at least 2 phone screenshots and upload them (still
-      needed): map + compass, spots list, guide mode are good picks.
-- [ ] Host docs/PRIVACY_POLICY.md at a public URL (e.g. GitHub Pages
-      from this repo, or a public gist) after adding your contact
-      email, and paste the URL into the listing. Required because
-      the app uses location.
+- [ ] Upload the feature graphic as 1024×500 (prepared 2026-12-21, in the v1.16 zip as docs/feature-graphic-1024x500.png and in the listing pack as docs/play-feature-graphic-1024x500.png; awaiting your approval of the look).
+- [ ] Take 4 phone screenshots and upload them (still needed;
+      4+ at 1080px+ unlocks Play promotional placements):
+      map + compass, Guide me there, Spots list, big Aa labels.
+      Shoot at a public place with generic spot names.
+- [x] Privacy policy page prepared and committed 2026-12-26 as
+      docs/privacy.html (contact ktlunhk@gmail.com; markdown version
+      docs/PRIVACY_POLICY.md updated to match).
+- [ ] Enable GitHub Pages (Settings > Pages > Deploy from a branch
+      > main / /docs), then paste
+      https://ktlunhk.github.io/CompassMap/privacy.html into the
+      listing. Required because the app uses location.
 
 ## 5. Declarations (answers prepared)
 - [ ] Data safety, content rating, ads (none), target audience,

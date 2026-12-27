@@ -1,6 +1,6 @@
 # Play Console declarations — suggested answers
 
-These match how Compass Map actually behaves in v1.15. Re-check them
+These match how Compass Map actually behaves in v1.16. Re-check them
 if the app changes.
 
 ## Data safety form
