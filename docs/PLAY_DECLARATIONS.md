@@ -1,7 +1,14 @@
 # Play Console declarations — suggested answers
 
-These match how Compass Map actually behaves in v1.16. Re-check them
-if the app changes.
+These match how Compass Map actually behaves in v1.17. Re-check them
+if the app changes. v1.17 notes: "Cache this area" (bulk tile
+pre-download) was removed for the OpenStreetMap tile policy — tile
+requests are only for the area being viewed, with viewed tiles
+cached on-device; the new About screen and keep-screen-on while
+guiding collect no data. No signed AAB exists yet and
+bundleRelease is unverified until the first Actions run; the
+privacy page is committed, not live (Pages not enabled, URL 404),
+and screenshots are still needed — see docs/PLAY_CHECKLIST.md.
 
 ## Data safety form
 - Does your app collect or share any of the required user data types?

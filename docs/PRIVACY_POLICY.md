@@ -1,6 +1,6 @@
 # Privacy Policy — Compass Map
 
-Last updated: 26 December 2026
+Last updated: 29 December 2026
 
 Compass Map is a compass, GPS and map app. It has no user accounts,
 no advertising and no analytics or tracking of any kind.
@@ -26,8 +26,19 @@ Map images are downloaded from OpenStreetMap tile servers
 (tile.openstreetmap.org). Like any web request, this reveals your IP
 address and the map area you are viewing (the tile coordinates) to
 OpenStreetMap's servers. See the OpenStreetMap Foundation privacy
-policy at https://osmfoundation.org/wiki/Privacy_Policy. Downloaded
-tiles are cached on your device so viewed areas work offline.
+policy at https://osmfoundation.org/wiki/Privacy_Policy. Tiles you
+view are cached on your device; the app does not bulk-download map
+areas.
+
+## Crash reports
+
+If the app crashes, the error details (stack trace, Android version,
+device model) are saved on your device only, shown to you on a crash
+screen or on the next launch, and cleared once you dismiss them. The
+app does not send them anywhere; you can copy and share them yourself
+if you want to report the problem. Android itself may also record
+the crash through the system's normal crash reporting, depending on
+your device settings.
 
 ## Sharing
 

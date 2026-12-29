@@ -1,9 +1,12 @@
 # Google Play publishing checklist — Compass Map
 
-Project state after v1.16 (runs on the Samsung A37, confirmed 2026-12-21): targets API 36 (Android 16), builds an
-Android App Bundle (.aab) via GitHub Actions, original PNG icon,
-privacy policy / listing texts / declarations drafted in docs/.
-What remains is mostly account steps only you can do.
+Project state after v1.17 (versionCode 18; v1.16 runs on the
+Samsung A37, confirmed 2026-12-21): targets API 36 (Android 16),
+original PNG icon, privacy policy / listing texts / declarations
+drafted in docs/. **No signed AAB exists yet** and `bundleRelease`
+is **unverified** until the first GitHub Actions run — the workflow
+is not in the repo yet (see step 3). What remains is mostly account
+steps only you can do.
 
 ## 1. Developer account (you)
 - [ ] Create a Google Play Console account (one-time US$25) at
@@ -36,11 +39,12 @@ uploads with your own upload key.
 
 ## 3. Build the AAB (automatic)
 - [ ] One-time: the workflow file `.github/workflows/build-aab.yml`
-      is in the v1.16 zip but could not be committed by Muse (the
+      is in the v1.17 zip but could not be committed by Muse (the
       GitHub App lacks workflow permission). Add it once via
       GitHub's website (Add file > Create new file, paste the
-      contents) or ask Muse to upload it in the browser. Same for
-      `docs/play-icon-512.png` (binary, in the zip only).
+      contents) or ask Muse to upload it in the browser. Same
+      zip-only gap for the binaries `docs/play-icon-512.png` and
+      `docs/play-feature-graphic-1024x500.png` (canonical name).
 - [ ] Every push to main runs .github/workflows/build-aab.yml.
       Open the repo's Actions tab, open the finished run, download
       the "compassmap-aab" artifact — that .aab is what Play accepts.
@@ -52,18 +56,23 @@ uploads with your own upload key.
 - [ ] Create the app in Play Console (name from docs/STORE_LISTING.md).
 - [ ] Paste short/full description from docs/STORE_LISTING.md.
 - [ ] Upload docs/play-icon-512.png as the store icon.
-- [ ] Upload the feature graphic as 1024×500 (prepared 2026-12-21, in the v1.16 zip as docs/feature-graphic-1024x500.png and in the listing pack as docs/play-feature-graphic-1024x500.png; awaiting your approval of the look).
+- [ ] Upload the feature graphic docs/play-feature-graphic-1024x500.png
+      as 1024×500 (prepared 2026-12-21, binary so zip-only until
+      uploaded via GitHub's website; awaiting your approval of the
+      look).
 - [ ] Take 4 phone screenshots and upload them (still needed;
       4+ at 1080px+ unlocks Play promotional placements):
       map + compass, Guide me there, Spots list, big Aa labels.
       Shoot at a public place with generic spot names.
 - [x] Privacy policy page prepared and committed 2026-12-26 as
       docs/privacy.html (contact ktlunhk@gmail.com; markdown version
-      docs/PRIVACY_POLICY.md updated to match).
+      docs/PRIVACY_POLICY.md updated to match). Committed is not
+      live: Pages is not enabled yet and the URL below still 404s.
 - [ ] Enable GitHub Pages (Settings > Pages > Deploy from a branch
-      > main / /docs), then paste
-      https://ktlunhk.github.io/CompassMap/privacy.html into the
-      listing. Required because the app uses location.
+      > main / /docs), check
+      https://ktlunhk.github.io/CompassMap/privacy.html loads, then
+      paste it into the listing. Required because the app uses
+      location. (The in-app About screen also covers privacy.)
 
 ## 5. Declarations (answers prepared)
 - [ ] Data safety, content rating, ads (none), target audience,

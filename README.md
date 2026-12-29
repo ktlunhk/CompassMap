@@ -17,7 +17,33 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
+Play status (v1.17, versionCode 18): **no signed AAB exists yet** and
+`bundleRelease` is **unverified** — Gradle has not run on this tree;
+the first GitHub Actions run (once the workflow is in the repo) is
+the proof. Zip-only gaps the repo push cannot carry:
+`.github/workflows/build-aab.yml` (GitHub App lacks workflow
+permission), `docs/play-icon-512.png` and the feature graphic
+`docs/play-feature-graphic-1024x500.png` (binaries; that is the
+canonical feature-graphic name). The privacy page is **committed,
+not live**: GitHub Pages is not enabled yet, so
+https://ktlunhk.github.io/CompassMap/privacy.html still returns 404.
+Phone screenshots for the listing are still needed. See
+`docs/PLAY_CHECKLIST.md`.
+
 ## Features
+- **v1.17 review round**: screen stays on while "Guide me there" is
+  guiding; new About screen (version, map attribution, privacy);
+  battery, compass and tile-queue improvements; accessibility pass
+  (content descriptions, 48dp targets, including the crash screen).
+  **"Cache this area" removed** — bulk/pre-downloading tiles is
+  against the OpenStreetMap tile usage policy; tiles you actually
+  view are still cached as before. Bug fixes: crash handler now
+  chains to the system handler after saving the trace (crashes count
+  in Play metrics), the crash screen no longer leaves a duplicate
+  saved-crash dialog on the next launch (Close / Back / Relaunch all
+  mark it consumed), the trace survives rotation, a Relaunch button
+  restarts the app from the crash screen, and the unread
+  `last_crash.txt` file is no longer written. versionCode 18.
 - **v1.16 crash fix / diagnostics**: v1.15 was reported opening and
   closing at once on a Samsung Galaxy A37 5G (Android 17). Startup
   hardened (explicit main-looper Handler, system-bar appearance applied
@@ -43,7 +69,8 @@ release build path. Allow the Location permission when asked.
   geo: / Google Maps links (show or save); spots Export / Import via
   the system file picker (JSON, duplicates skipped); "Cache this
   area" in spot options downloads a small tile set (zooms 15-17)
-  for offline use; missing tiles fall back to the blurry parent
+  for offline use (**removed in v1.17**, OSM tile policy — see
+  above); missing tiles fall back to the blurry parent
   tile instead of blank squares; stale GPS fix turns the status
   pill amber with its age and dims the blue dot; arrival vibrates
   once and shows even without a compass heading. Bug fixes: tile
@@ -111,8 +138,9 @@ release build path. Allow the Location permission when asked.
   - Pinch with two fingers to zoom, double-tap to zoom in, `+` / `-` buttons
   - **Center** button (bottom bar): jump back to your location and follow it again
     (dragging the map turns following off; the button turns blue while following)
-  - Tiles need internet the first time an area is viewed, then they are
-    cached on the phone (app cache folder), so viewed areas work offline.
+  - Tiles need internet the first time an area is viewed, then the
+    viewed tiles are cached on the phone (app cache folder). There is
+    no bulk/offline area download (removed in v1.17).
 - **Share location**: Share button sends your coordinates + a Google Maps
   link through any app (WhatsApp, email, ...).
 - **Spots**:
@@ -134,6 +162,8 @@ release build path. Allow the Location permission when asked.
 - `MapView.java` — tile map: projection, tile download + disk cache, drag/pinch/double-tap/long-press, blue dot, pins
 - `CompassView.java` — compass dial drawing
 - `Spot.java`, `SpotStore.java` — saved spot data + storage
+- `CompassApp.java`, `CrashActivity.java` — crash handler (saves the
+  trace, shows it, then chains to the system handler) + crash screen
 
 ## Notes
 - Before the first GPS fix the map shows Hong Kong; it centres on you as

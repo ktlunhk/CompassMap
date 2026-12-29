@@ -46,17 +46,36 @@ public class SpotStore {
         return list;
     }
 
+    // Signature unchanged (void). Each entry is validated and written
+    // independently: one invalid spot (null, NaN / out-of-range
+    // coordinates -- JSONObject.put throws on NaN) is skipped instead
+    // of silently discarding the whole save.
     public static void save(Context ctx, ArrayList<Spot> list) {
+        if (ctx == null || list == null) return;
         try {
             JSONArray arr = new JSONArray();
             for (int i = 0; i < list.size(); i++) {
-                Spot spot = list.get(i);
-                JSONObject o = new JSONObject();
-                o.put("name", spot.name);
-                o.put("lat", spot.lat);
-                o.put("lon", spot.lon);
-                o.put("time", spot.time);
-                arr.put(o);
+                try {
+                    Spot spot = list.get(i);
+                    if (spot == null
+                            || Double.isNaN(spot.lat) || Double.isNaN(spot.lon)
+                            || Double.isInfinite(spot.lat)
+                            || Double.isInfinite(spot.lon)
+                            || spot.lat < -90 || spot.lat > 90
+                            || spot.lon < -180 || spot.lon > 180) {
+                        continue; // skip this entry, keep the others
+                    }
+                    String name = spot.name == null ? "Spot" : spot.name;
+                    if (name.length() > 40) name = name.substring(0, 40);
+                    JSONObject o = new JSONObject();
+                    o.put("name", name);
+                    o.put("lat", spot.lat);
+                    o.put("lon", spot.lon);
+                    o.put("time", spot.time);
+                    arr.put(o);
+                } catch (Exception e) {
+                    // Skip this entry, keep the others.
+                }
             }
             SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
             sp.edit().putString(KEY, arr.toString()).apply();

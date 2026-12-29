@@ -17,6 +17,15 @@ public class CompassView extends View {
     private boolean hasHeading = false;
     private float guideBearing = 0f; // absolute bearing to guided spot
     private boolean hasGuide = false;
+    // Heading at last invalidate, for the >=1 degree redraw throttle.
+    private float lastDrawnHeading = -999f;
+
+    // Reused every draw instead of allocating: needle/tail paths and
+    // FontMetrics holders (refreshed via Paint.getFontMetrics(fm)).
+    private final Path needlePath = new Path();
+    private final Path tailPath = new Path();
+    private final Paint.FontMetrics pillFontMetrics = new Paint.FontMetrics();
+    private final Paint.FontMetrics letterFontMetrics = new Paint.FontMetrics();
 
     private Paint bgPaint;
     private Paint ringPaint;
@@ -75,16 +84,19 @@ public class CompassView extends View {
         textPaint.setColor(Color.rgb(23, 32, 42));
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setFakeBoldText(true);
+        textPaint.setTextSize(dp(14));
 
         mutedPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         mutedPaint.setColor(Color.rgb(100, 116, 139));
         mutedPaint.setTextAlign(Paint.Align.CENTER);
         mutedPaint.setFakeBoldText(true);
+        mutedPaint.setTextSize(dp(9));
 
         northPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         northPaint.setColor(Color.rgb(211, 47, 47));
         northPaint.setTextAlign(Paint.Align.CENTER);
         northPaint.setFakeBoldText(true);
+        northPaint.setTextSize(dp(16));
 
         needlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         needlePaint.setColor(Color.rgb(211, 47, 47));
@@ -130,19 +142,41 @@ public class CompassView extends View {
         return v * getResources().getDisplayMetrics().density;
     }
 
+    private static float normalize360(float degrees) {
+        float d = degrees % 360f;
+        if (d < 0f) d += 360f;
+        return d;
+    }
+
+    // Smallest absolute difference between two headings, wrap-aware.
+    private static float headingDiff(float a, float b) {
+        float diff = Math.abs(normalize360(a) - normalize360(b));
+        return diff > 180f ? 360f - diff : diff;
+    }
+
     public void setHeading(float degrees) {
-        heading = degrees;
+        heading = normalize360(degrees);
+        boolean first = !hasHeading;
         hasHeading = true;
-        invalidate();
+        // Throttle: sensor updates arrive far faster than the dial can
+        // visibly change. Redraw only on a >=1 degree move (wrap-aware);
+        // the stored heading still tracks the latest value, and a guide
+        // bearing change invalidates via setGuideBearing below.
+        if (first || headingDiff(heading, lastDrawnHeading) >= 1.0f) {
+            lastDrawnHeading = heading;
+            invalidate();
+        }
     }
 
     // Orange marker on the rim showing where the guided spot lies
     // relative to the way the phone is facing. Walk so it sits at the top.
     public void setGuideBearing(float degrees, boolean active) {
+        float normalized = normalize360(degrees);
         if (hasGuide == active
-                && Math.abs(guideBearing - degrees) < 0.5f) return;
-        guideBearing = degrees;
+                && headingDiff(guideBearing, normalized) < 0.5f) return;
+        guideBearing = normalized;
         hasGuide = active;
+        lastDrawnHeading = heading;
         invalidate();
     }
 
@@ -171,9 +205,6 @@ public class CompassView extends View {
             canvas.drawLine(x1, y1, x2, y2, major ? tickMajorPaint : tickPaint);
         }
         float lr = r - dp(27);
-        northPaint.setTextSize(dp(16));
-        textPaint.setTextSize(dp(14));
-        mutedPaint.setTextSize(dp(9));
         drawLetter(canvas, "N", cx, cy - lr, northPaint);
         drawLetter(canvas, "E", cx + lr, cy, textPaint);
         drawLetter(canvas, "S", cx, cy + lr, textPaint);
@@ -186,19 +217,19 @@ public class CompassView extends View {
         canvas.restore();
 
         // Fixed needle pointing up (direction the phone faces).
-        Path needle = new Path();
-        needle.moveTo(cx, cy - r + dp(32));
-        needle.lineTo(cx - dp(5.5f), cy);
-        needle.lineTo(cx + dp(5.5f), cy);
-        needle.close();
-        canvas.drawPath(needle, needlePaint);
+        needlePath.reset();
+        needlePath.moveTo(cx, cy - r + dp(32));
+        needlePath.lineTo(cx - dp(5.5f), cy);
+        needlePath.lineTo(cx + dp(5.5f), cy);
+        needlePath.close();
+        canvas.drawPath(needlePath, needlePaint);
 
-        Path tail = new Path();
-        tail.moveTo(cx, cy + r - dp(32));
-        tail.lineTo(cx - dp(5.5f), cy);
-        tail.lineTo(cx + dp(5.5f), cy);
-        tail.close();
-        canvas.drawPath(tail, needleTailPaint);
+        tailPath.reset();
+        tailPath.moveTo(cx, cy + r - dp(32));
+        tailPath.lineTo(cx - dp(5.5f), cy);
+        tailPath.lineTo(cx + dp(5.5f), cy);
+        tailPath.close();
+        canvas.drawPath(tailPath, needleTailPaint);
 
         if (hasGuide) {
             double rel = Math.toRadians(guideBearing - heading);
@@ -212,8 +243,9 @@ public class CompassView extends View {
         canvas.drawCircle(cx, cy, dp(5), hubPaint);
         canvas.drawCircle(cx, cy, dp(5), hubRingPaint);
 
-        // Degree pill under the centre.
-        String label = hasHeading ? (Math.round(heading) + "\u00B0") : "--\u00B0";
+        // Degree pill under the centre. % 360 so 359.6 shows 0, never 360.
+        int shown = ((Math.round(heading) % 360) + 360) % 360;
+        String label = hasHeading ? (shown + "\u00B0") : "--\u00B0";
         float textW = pillTextPaint.measureText(label);
         float pillW = textW + dp(16);
         float pillH = dp(18);
@@ -221,14 +253,16 @@ public class CompassView extends View {
         RectF pill = new RectF(cx - pillW / 2f, pillTop,
                 cx + pillW / 2f, pillTop + pillH);
         canvas.drawRoundRect(pill, pillH / 2f, pillH / 2f, pillPaint);
-        Paint.FontMetrics fm = pillTextPaint.getFontMetrics();
-        float baseline = pillTop + pillH / 2f - (fm.ascent + fm.descent) / 2f;
+        pillTextPaint.getFontMetrics(pillFontMetrics);
+        float baseline = pillTop + pillH / 2f
+                - (pillFontMetrics.ascent + pillFontMetrics.descent) / 2f;
         canvas.drawText(label, cx, baseline, pillTextPaint);
     }
 
     private void drawLetter(Canvas canvas, String s, float x, float y, Paint p) {
-        Paint.FontMetrics fm = p.getFontMetrics();
-        float baseline = y - (fm.ascent + fm.descent) / 2f;
+        p.getFontMetrics(letterFontMetrics);
+        float baseline = y
+                - (letterFontMetrics.ascent + letterFontMetrics.descent) / 2f;
         canvas.drawText(s, x, baseline, p);
     }
 }

@@ -28,6 +28,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
+import android.util.TypedValue;
 import android.provider.Settings;
 import android.text.InputFilter;
 import android.text.TextUtils;
@@ -68,6 +69,8 @@ import java.util.regex.Pattern;
 //  - Share current location, save spots (current place or long-press the
 //    map), then show / share / delete them from the Spots list
 // Plain Java, no AndroidX, no lambdas. minSdk 21, targetSdk 36
+// v1.17: keep-screen-on guide toggle, About/privacy, adaptive
+// location rates, stale-fix honesty, undo-delete, import fixes.
 // (Google Play requirement from v1.15; release builds run in
 // GitHub Actions, see docs/PLAY_CHECKLIST.md).
 public class MainActivity extends Activity implements
@@ -86,6 +89,7 @@ public class MainActivity extends Activity implements
     private static final int ID_LABELS = 7;
     private static final int ID_HELP = 8;
     private static final int ID_GO = 9;
+    private static final int ID_INFO = 10;
     // Text zoom steps, up to 1000%. Default is 160% (index 1).
     private static final float[] LABEL_SCALES =
             new float[]{1.0f, 1.6f, 2.5f, 4.0f, 6.5f, 10.0f};
@@ -97,6 +101,10 @@ public class MainActivity extends Activity implements
     private TextView infoText;
     private TextView compassText;
     private TextView guideText;
+    private LinearLayout guideBar;
+    private Button screenButton;
+    private LinearLayout undoBar;
+    private TextView undoText;
     private TextView statusPill;
     private TextView detailText;
     private TextView followChip;
@@ -135,6 +143,28 @@ public class MainActivity extends Activity implements
     private boolean askedEnableGps = false;
     private long lastFixTime = 0; // fresh fixes only, for stale detection
     private boolean locationStale = false;
+    private boolean lastKnownOnly = false;
+    private float lastFixAccuracy = 0;
+    private boolean userInteractedWithMap = false;
+    private boolean keepScreenOnWhileGuiding = true;
+    // Adaptive location rates (battery): fast only while following /
+    // guiding; network provider only until a good GPS fix arrives.
+    private boolean locationUpdatesActive = false;
+    private boolean currentFastRate = false;
+    private boolean networkRegistered = false;
+    private boolean hasGoodGpsFix = false;
+    private long lastGpsFixTime = 0;
+    private boolean lastParseSwapped = false;
+    private Spot deletedSpot = null;
+    private int deletedIndex = -1;
+    private boolean deletedWasGuide = false;
+    private boolean deletedWasSelected = false;
+    private final Handler undoHandler = new Handler(Looper.getMainLooper());
+    private final Runnable undoHideRunnable = new Runnable() {
+        public void run() {
+            hideUndoBar();
+        }
+    };
     private final Handler staleHandler =
             new Handler(Looper.getMainLooper());
     private final Runnable staleRunnable = new Runnable() {
@@ -153,6 +183,9 @@ public class MainActivity extends Activity implements
     // Magnetic declination at the current location, so the compass and
     // guide directions use true north like the map and spot bearings.
     private float declination = 0;
+    private double declinationLat = 0;
+    private double declinationLon = 0;
+    private boolean hasDeclinationPoint = false;
     private String lastHeadingText = null;
     private String lastGuideText = null;
     private boolean headingUnreliable = false;
@@ -173,8 +206,8 @@ public class MainActivity extends Activity implements
             // keeps the floating cards clear of the system bars, and
             // dark bar icons stay readable over the light map.
             try {
-                window.setStatusBarColor(Color.rgb(15, 23, 42));
-                window.setNavigationBarColor(Color.WHITE);
+                window.setStatusBarColor(Color.TRANSPARENT);
+                window.setNavigationBarColor(Color.TRANSPARENT);
             } catch (Throwable ignored) {
                 // Bar colours are cosmetic; never block startup.
             }
@@ -185,6 +218,43 @@ public class MainActivity extends Activity implements
 
         mapView = new MapView(this);
         mapView.setMapListener(this);
+        mapView.setContentDescription("Map. Drag to pan, pinch to zoom, "
+                + "long-press to save a spot.");
+        // MapListener only reports pans, so watch touches here (without
+        // consuming them) to notice pinch / double-tap zoom as well:
+        // a user who has already moved the map must not be yanked to
+        // the first GPS fix.
+        mapView.setOnTouchListener(new View.OnTouchListener() {
+            private float downX = 0;
+            private float downY = 0;
+            private long lastTapUp = 0;
+            public boolean onTouch(View v, MotionEvent event) {
+                int action = event.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = event.getX();
+                    downY = event.getY();
+                } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+                    userInteractedWithMap = true;
+                } else if (action == MotionEvent.ACTION_MOVE) {
+                    float dx = event.getX() - downX;
+                    float dy = event.getY() - downY;
+                    if (dx * dx + dy * dy > dp(12) * dp(12)) {
+                        userInteractedWithMap = true;
+                    }
+                } else if (action == MotionEvent.ACTION_UP) {
+                    long now = System.currentTimeMillis();
+                    float dx = event.getX() - downX;
+                    float dy = event.getY() - downY;
+                    if (dx * dx + dy * dy <= dp(12) * dp(12)) {
+                        if (now - lastTapUp < 350) {
+                            userInteractedWithMap = true; // double-tap zoom
+                        }
+                        lastTapUp = now;
+                    }
+                }
+                return false; // MapView still handles the gesture
+            }
+        });
         root.addView(mapView, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT));
@@ -202,16 +272,18 @@ public class MainActivity extends Activity implements
 
         TextView title = new TextView(this);
         title.setText("Compass Map");
-        title.setTextSize(19);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(COLOR_INK);
+        title.setSingleLine(true);
+        title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
         Button goButton = new Button(this);
         goButton.setText("Go");
         goButton.setId(ID_GO);
-        goButton.setTextSize(14);
+        goButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         goButton.setAllCaps(false);
         goButton.setTypeface(Typeface.DEFAULT_BOLD);
         goButton.setTextColor(Color.WHITE);
@@ -220,15 +292,18 @@ public class MainActivity extends Activity implements
         goButton.setElevation(0);
         goButton.setBackground(buttonBg(COLOR_ACCENT, COLOR_ACCENT_DARK, 999));
         goButton.setOnClickListener(this);
+        goButton.setContentDescription("Go to coordinates");
+        goButton.setMinWidth(dp(48));
+        goButton.setMinHeight(dp(48));
         LinearLayout.LayoutParams goParams =
-                new LinearLayout.LayoutParams(dp(48), dp(34));
-        goParams.rightMargin = dp(8);
+                new LinearLayout.LayoutParams(dp(52), dp(48));
+        goParams.rightMargin = dp(6);
         titleRow.addView(goButton, goParams);
 
         Button helpButton = new Button(this);
         helpButton.setText("?");
         helpButton.setId(ID_HELP);
-        helpButton.setTextSize(15);
+        helpButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         helpButton.setAllCaps(false);
         helpButton.setTypeface(Typeface.DEFAULT_BOLD);
         helpButton.setTextColor(COLOR_MUTED);
@@ -238,25 +313,63 @@ public class MainActivity extends Activity implements
         helpButton.setBackground(buttonBg(Color.rgb(241, 245, 249),
                 Color.rgb(226, 232, 240), 999));
         helpButton.setOnClickListener(this);
+        helpButton.setContentDescription("Help, gestures and buttons");
+        helpButton.setMinWidth(dp(48));
+        helpButton.setMinHeight(dp(48));
         LinearLayout.LayoutParams helpParams =
-                new LinearLayout.LayoutParams(dp(34), dp(34));
-        helpParams.rightMargin = dp(8);
+                new LinearLayout.LayoutParams(dp(48), dp(48));
+        helpParams.rightMargin = dp(6);
         titleRow.addView(helpButton, helpParams);
 
+        Button infoButton = new Button(this);
+        infoButton.setText("i");
+        infoButton.setId(ID_INFO);
+        infoButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        infoButton.setAllCaps(false);
+        infoButton.setTypeface(Typeface.create("serif", Typeface.ITALIC));
+        infoButton.setTextColor(COLOR_MUTED);
+        infoButton.setPadding(0, 0, 0, 0);
+        infoButton.setStateListAnimator(null);
+        infoButton.setElevation(0);
+        infoButton.setBackground(buttonBg(Color.rgb(241, 245, 249),
+                Color.rgb(226, 232, 240), 999));
+        infoButton.setOnClickListener(this);
+        infoButton.setContentDescription("About and privacy");
+        infoButton.setMinWidth(dp(48));
+        infoButton.setMinHeight(dp(48));
+        titleRow.addView(infoButton,
+                new LinearLayout.LayoutParams(dp(48), dp(48)));
+
         statusPill = new TextView(this);
-        statusPill.setTextSize(12);
+        statusPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         statusPill.setTypeface(Typeface.DEFAULT_BOLD);
         statusPill.setPadding(dp(9), dp(3), dp(9), dp(3));
-        titleRow.addView(statusPill);
+        statusPill.setSingleLine(true);
         topPanel.addView(titleRow);
-        setGpsStatus("\u25CF GPS searching",
+        setGpsStatus("\u25CF Searching",
                 Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
 
         infoText = new TextView(this);
         infoText.setText("Waiting for GPS fix...");
-        infoText.setTextSize(15);
+        infoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         infoText.setTypeface(Typeface.MONOSPACE);
         infoText.setTextColor(COLOR_INK);
+        infoText.setSingleLine(true);
+        infoText.setEllipsize(TextUtils.TruncateAt.END);
+        infoText.setContentDescription("Current coordinates. "
+                + "Tap to copy.");
+        infoText.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!hasLocation) {
+                    toast("No location yet to copy.");
+                    return;
+                }
+                copyToClipboard("Compass Map coordinates",
+                        String.format(Locale.US, "%.6f, %.6f",
+                                curLat, curLon));
+                toast("Coordinates copied.");
+            }
+        });
         LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -265,7 +378,7 @@ public class MainActivity extends Activity implements
 
         detailText = new TextView(this);
         detailText.setText("Drag to explore, pinch to zoom. Long-press to save a spot.");
-        detailText.setTextSize(12.5f);
+        detailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         detailText.setTextColor(COLOR_MUTED);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -281,6 +394,9 @@ public class MainActivity extends Activity implements
         chipRowParams.topMargin = dp(9);
 
         compassText = makeChip("Heading --");
+        compassText.setSingleLine(true);
+        compassText.setEllipsize(TextUtils.TruncateAt.END);
+        compassText.setMaxWidth(dp(150));
         chipRow.addView(compassText);
         followChip = makeChip("\u25CF Following");
         LinearLayout.LayoutParams followParams = new LinearLayout.LayoutParams(
@@ -288,26 +404,72 @@ public class MainActivity extends Activity implements
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         followParams.leftMargin = dp(6);
         chipRow.addView(followChip, followParams);
+        View chipSpacer = new View(this);
+        chipRow.addView(chipSpacer, new LinearLayout.LayoutParams(
+                0, dp(1), 1f));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusParams.leftMargin = dp(6);
+        chipRow.addView(statusPill, statusParams);
         topPanel.addView(chipRow, chipRowParams);
 
+        guideBar = new LinearLayout(this);
+        guideBar.setOrientation(LinearLayout.HORIZONTAL);
+        guideBar.setGravity(Gravity.CENTER_VERTICAL);
+        guideBar.setBackground(roundedBg(Color.rgb(255, 247, 237), 12,
+                Color.rgb(253, 186, 116)));
+        guideBar.setPadding(dp(11), dp(4), dp(6), dp(4));
+        guideBar.setVisibility(View.GONE);
         guideText = new TextView(this);
-        guideText.setTextSize(13.5f);
+        guideText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         guideText.setTypeface(Typeface.DEFAULT_BOLD);
         guideText.setTextColor(Color.rgb(154, 52, 18));
-        guideText.setBackground(roundedBg(Color.rgb(255, 247, 237), 12,
-                Color.rgb(253, 186, 116)));
-        guideText.setPadding(dp(11), dp(8), dp(11), dp(8));
-        guideText.setVisibility(View.GONE);
+        guideText.setMaxLines(2);
+        guideText.setMinHeight(dp(48));
+        guideText.setGravity(Gravity.CENTER_VERTICAL);
+        guideText.setEllipsize(TextUtils.TruncateAt.END);
+        guideText.setContentDescription("Guide directions. "
+                + "Tap to stop guiding.");
         guideText.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 stopGuide();
             }
         });
+        guideBar.addView(guideText, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        screenButton = new Button(this);
+        screenButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+        screenButton.setAllCaps(false);
+        screenButton.setTypeface(Typeface.DEFAULT_BOLD);
+        screenButton.setPadding(dp(10), 0, dp(10), 0);
+        screenButton.setStateListAnimator(null);
+        screenButton.setElevation(0);
+        screenButton.setMinHeight(dp(48));
+        screenButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                keepScreenOnWhileGuiding = !keepScreenOnWhileGuiding;
+                SharedPreferences prefs = getSharedPreferences(
+                        "compassmap_ui", Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("keep_screen_on_guide",
+                        keepScreenOnWhileGuiding).apply();
+                updateScreenButton();
+                applyKeepScreenOn();
+                toast(keepScreenOnWhileGuiding
+                        ? "Screen will stay on while guiding."
+                        : "Screen can turn off while guiding.");
+            }
+        });
+        LinearLayout.LayoutParams screenParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
+        screenParams.leftMargin = dp(8);
+        guideBar.addView(screenButton, screenParams);
+        updateScreenButton();
         LinearLayout.LayoutParams guideParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         guideParams.topMargin = dp(10);
-        topPanel.addView(guideText, guideParams);
+        topPanel.addView(guideBar, guideParams);
 
         final FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -324,7 +486,7 @@ public class MainActivity extends Activity implements
         zoomCard.setElevation(dp(6));
         zoomCard.setPadding(0, dp(4), 0, dp(4));
         zoomCard.addView(makeZoomButton("+", ID_ZOOM_IN),
-                new LinearLayout.LayoutParams(dp(60), dp(46)));
+                new LinearLayout.LayoutParams(dp(60), dp(48)));
         View divider = new View(this);
         divider.setBackgroundColor(COLOR_STROKE);
         LinearLayout.LayoutParams dividerParams =
@@ -332,7 +494,7 @@ public class MainActivity extends Activity implements
         dividerParams.gravity = Gravity.CENTER_HORIZONTAL;
         zoomCard.addView(divider, dividerParams);
         zoomCard.addView(makeZoomButton("\u2212", ID_ZOOM_OUT),
-                new LinearLayout.LayoutParams(dp(60), dp(46)));
+                new LinearLayout.LayoutParams(dp(60), dp(48)));
         View divider2 = new View(this);
         divider2.setBackgroundColor(COLOR_STROKE);
         LinearLayout.LayoutParams divider2Params =
@@ -340,7 +502,7 @@ public class MainActivity extends Activity implements
         divider2Params.gravity = Gravity.CENTER_HORIZONTAL;
         zoomCard.addView(divider2, divider2Params);
         labelsButton = makeZoomButton("Aa", ID_LABELS);
-        labelsButton.setTextSize(14);
+        labelsButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         labelsButton.setLineSpacing(0, 0.9f);
         labelsButton.setTypeface(
                 Typeface.create("sans-serif-medium", Typeface.NORMAL));
@@ -377,6 +539,8 @@ public class MainActivity extends Activity implements
         compassBg.setColor(COLOR_CARD);
         compassView.setBackground(compassBg);
         compassView.setElevation(dp(6));
+        compassView.setContentDescription("Compass. Drag to move, "
+                + "double-tap to reset position.");
         FrameLayout.LayoutParams compassParams =
                 new FrameLayout.LayoutParams(dp(108), dp(108));
         compassParams.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
@@ -409,6 +573,49 @@ public class MainActivity extends Activity implements
         bottomParams.setMargins(dp(12), 0, dp(12), dp(12));
         root.addView(bottomBar, bottomParams);
 
+        // Undo-delete pill, floating above the bottom bar for ~5 s.
+        undoBar = new LinearLayout(this);
+        undoBar.setOrientation(LinearLayout.HORIZONTAL);
+        undoBar.setGravity(Gravity.CENTER_VERTICAL);
+        undoBar.setBackground(roundedBg(COLOR_INK, 999, 0));
+        undoBar.setElevation(dp(12));
+        undoBar.setPadding(dp(16), dp(4), dp(6), dp(4));
+        undoBar.setVisibility(View.GONE);
+        undoText = new TextView(this);
+        undoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        undoText.setTextColor(Color.WHITE);
+        undoText.setSingleLine(true);
+        undoText.setEllipsize(TextUtils.TruncateAt.END);
+        undoBar.addView(undoText, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        Button undoButton = new Button(this);
+        undoButton.setText("Undo");
+        undoButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+        undoButton.setAllCaps(false);
+        undoButton.setTypeface(Typeface.DEFAULT_BOLD);
+        undoButton.setTextColor(Color.rgb(147, 197, 253));
+        undoButton.setPadding(dp(14), 0, dp(14), 0);
+        undoButton.setStateListAnimator(null);
+        undoButton.setElevation(0);
+        undoButton.setMinHeight(dp(48));
+        undoButton.setBackground(buttonBg(Color.TRANSPARENT,
+                Color.rgb(51, 65, 85), 999));
+        undoButton.setContentDescription("Undo delete spot");
+        undoButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                undoDeleteSpot();
+            }
+        });
+        undoBar.addView(undoButton, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)));
+        final FrameLayout.LayoutParams undoParams =
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT);
+        undoParams.gravity = Gravity.BOTTOM;
+        undoParams.setMargins(dp(12), 0, dp(12), dp(84));
+        root.addView(undoBar, undoParams);
+
         setContentView(root);
         // Edge to edge (enforced from targetSdk 35): the map fills the
         // screen, but the top card, zoom card and bottom bar get extra
@@ -439,16 +646,20 @@ public class MainActivity extends Activity implements
                         int newBottom = dp(12) + bottom;
                         int newLeft = dp(12) + left;
                         int newRight = dp(12) + right;
+                        int newUndoBottom = dp(84) + bottom;
                         if (topParams.topMargin != newTop
                                 || topParams.leftMargin != newLeft
                                 || topParams.rightMargin != newRight
                                 || bottomParams.bottomMargin != newBottom
+                                || undoParams.bottomMargin != newUndoBottom
                                 || zoomParams.rightMargin != newRight) {
                             topParams.setMargins(newLeft, newTop,
                                     newRight, 0);
                             zoomParams.rightMargin = newRight;
                             bottomParams.setMargins(newLeft, 0,
                                     newRight, newBottom);
+                            undoParams.setMargins(newLeft, 0,
+                                    newRight, newUndoBottom);
                             root.requestLayout();
                         }
                         return WindowInsets.CONSUMED;
@@ -468,6 +679,10 @@ public class MainActivity extends Activity implements
             labelScaleIndex = LABEL_SCALE_DEFAULT;
         }
         mapView.setLabelScale(LABEL_SCALES[labelScaleIndex]);
+        updateLabelsButton(); // show the % from the start, not just "Aa"
+        keepScreenOnWhileGuiding = uiPrefs.getBoolean(
+                "keep_screen_on_guide", true);
+        updateScreenButton();
 
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -496,6 +711,19 @@ public class MainActivity extends Activity implements
     // some OEM builds throw here, and bar icons must never stop
     // the app from opening.
     private void applySystemBarAppearance() {
+        // Transparent bars (set in onCreate) pair with dark icons;
+        // never light icons over a light / transparent bar.
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                getWindow().getDecorView().setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {
+            // Cosmetic only.
+        }
         if (Build.VERSION.SDK_INT < 30) return;
         try {
             WindowInsetsController controller =
@@ -519,11 +747,10 @@ public class MainActivity extends Activity implements
     // trace now so it can be screenshotted instead of lost.
     private void showSavedCrashIfAny() {
         try {
-            SharedPreferences prefs = getSharedPreferences(
-                    CompassApp.CRASH_PREFS, Context.MODE_PRIVATE);
-            final String trace = prefs.getString(CompassApp.CRASH_KEY, "");
+            final String trace =
+                    CompassApp.getUnconsumedCrashTrace(this);
             if (trace == null || trace.length() == 0) return;
-            prefs.edit().remove(CompassApp.CRASH_KEY).apply();
+            CompassApp.clearSavedCrash(this);
             final Dialog dialog = createDialog();
             LinearLayout card = dialogCard();
             card.addView(dialogHeader("\u26A0",
@@ -532,7 +759,7 @@ public class MainActivity extends Activity implements
                     "Please screenshot this, or tap Copy and send the text."));
             TextView traceView = new TextView(this);
             traceView.setText(trace);
-            traceView.setTextSize(11);
+            traceView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             traceView.setTypeface(Typeface.MONOSPACE);
             traceView.setTextColor(Color.rgb(51, 65, 85));
             traceView.setTextIsSelectable(true);
@@ -540,6 +767,7 @@ public class MainActivity extends Activity implements
             traceView.setBackground(roundedBg(
                     Color.rgb(248, 250, 252), 14, COLOR_STROKE));
             ScrollView scroll = new ScrollView(this);
+            keepOwnTouches(scroll);
             scroll.addView(traceView);
             LinearLayout.LayoutParams scrollParams =
                     new LinearLayout.LayoutParams(
@@ -600,7 +828,7 @@ public class MainActivity extends Activity implements
     private TextView makeChip(String text) {
         TextView chip = new TextView(this);
         chip.setText(text);
-        chip.setTextSize(12);
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         chip.setTextColor(COLOR_ACCENT_DARK);
         chip.setBackground(roundedBg(COLOR_CHIP_BG, 999, 0));
@@ -611,6 +839,7 @@ public class MainActivity extends Activity implements
     private void setGpsStatus(String text, int bg, int fg) {
         if (statusPill == null) return;
         statusPill.setText(text);
+        statusPill.setContentDescription("GPS status: " + text);
         statusPill.setTextColor(fg);
         statusPill.setBackground(roundedBg(bg, 999, 0));
     }
@@ -619,7 +848,7 @@ public class MainActivity extends Activity implements
         Button b = new Button(this);
         b.setText(text);
         b.setId(id);
-        b.setTextSize(14);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
         b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         b.setPadding(dp(4), 0, dp(4), 0);
@@ -634,6 +863,8 @@ public class MainActivity extends Activity implements
                     Color.rgb(219, 228, 240), 14));
             b.setElevation(0);
         }
+        b.setMinHeight(dp(48));
+        b.setContentDescription(text.replaceAll("^[^A-Za-z]+", "").trim());
         b.setOnClickListener(this);
         return b;
     }
@@ -642,7 +873,7 @@ public class MainActivity extends Activity implements
         Button b = new Button(this);
         b.setText(text);
         b.setId(id);
-        b.setTextSize(22);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         b.setAllCaps(false);
         b.setTextColor(COLOR_INK);
         b.setPadding(0, 0, 0, 0);
@@ -650,6 +881,14 @@ public class MainActivity extends Activity implements
         b.setElevation(0);
         b.setBackground(buttonBg(Color.TRANSPARENT,
                 Color.rgb(238, 242, 247), 12));
+        b.setMinWidth(dp(48));
+        b.setMinHeight(dp(48));
+        if (id == ID_ZOOM_IN) b.setContentDescription("Zoom in");
+        else if (id == ID_ZOOM_OUT) b.setContentDescription("Zoom out");
+        else if (id == ID_LABELS) {
+            b.setContentDescription("Map label size. Tap to change, "
+                    + "long-press to reset to 160 percent.");
+        }
         b.setOnClickListener(this);
         return b;
     }
@@ -666,18 +905,28 @@ public class MainActivity extends Activity implements
         if (id == ID_RECENTER) {
             recenter();
         } else if (id == ID_ZOOM_IN) {
+            userInteractedWithMap = true;
             mapView.zoomBy(1.0);
         } else if (id == ID_ZOOM_OUT) {
+            userInteractedWithMap = true;
             mapView.zoomBy(-1.0);
         } else if (id == ID_SHARE) {
             if (hasLocation) {
-                shareLocation("My location", curLat, curLon);
+                confirmIfStale("Share", new Runnable() {
+                    public void run() {
+                        shareLocation("My location", curLat, curLon, true);
+                    }
+                });
             } else {
                 toast("No GPS fix yet, cannot share location.");
             }
         } else if (id == ID_SAVE) {
             if (hasLocation) {
-                promptSaveSpot(curLat, curLon, defaultSpotName());
+                confirmIfStale("Save", new Runnable() {
+                    public void run() {
+                        promptSaveSpot(curLat, curLon, defaultSpotName());
+                    }
+                });
             } else {
                 toast("No GPS fix yet. Long-press the map to save a spot there.");
             }
@@ -685,6 +934,8 @@ public class MainActivity extends Activity implements
             showSpotsList();
         } else if (id == ID_HELP) {
             showHelpDialog();
+        } else if (id == ID_INFO) {
+            showAboutDialog();
         } else if (id == ID_GO) {
             showGoDialog();
         } else if (id == ID_LABELS) {
@@ -709,10 +960,24 @@ public class MainActivity extends Activity implements
         if (labelsButton != null) {
             labelsButton.setText("Aa\n"
                     + Math.round(LABEL_SCALES[labelScaleIndex] * 100) + "%");
+            labelsButton.setContentDescription("Map label size "
+                    + Math.round(LABEL_SCALES[labelScaleIndex] * 100)
+                    + " percent. Tap to change, long-press to reset.");
         }
     }
 
     private void recenter() {
+        if (!hasLocationPermission() && Build.VERSION.SDK_INT >= 23) {
+            try {
+                requestPermissions(new String[]{
+                        Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION},
+                        REQ_LOCATION);
+            } catch (Throwable ignored) {
+                toast("Location permission is off for Compass Map.");
+            }
+            return;
+        }
         if (hasLocation) {
             followMe = true;
             mapView.setCenter(curLat, curLon);
@@ -748,6 +1013,7 @@ public class MainActivity extends Activity implements
                         roundedBg(Color.rgb(241, 245, 249), 999, 0));
             }
         }
+        refreshLocationRate();
     }
 
 
@@ -888,12 +1154,14 @@ public class MainActivity extends Activity implements
                         + "double-tap the handle to re-centre.",
                 "Tap Go to jump to coordinates or a pasted maps link.",
                 "In Spots, Export / Import backs up your saved spots.",
-                "Spot options: Cache this area saves map tiles offline.",
-                "While guiding, tap the orange bar to stop."};
+                "Tap the coordinates at the top to copy them.",
+                "While guiding, tap the orange bar to stop; "
+                        + "Screen on/off keeps the display awake.",
+                "Tap i for About and privacy."};
         for (int i = 0; i < lines.length; i++) {
             TextView line = new TextView(this);
             line.setText("\u2022  " + lines[i]);
-            line.setTextSize(14);
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
             line.setTextColor(COLOR_INK);
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
@@ -901,6 +1169,14 @@ public class MainActivity extends Activity implements
             lineParams.topMargin = dp(11);
             card.addView(line, lineParams);
         }
+        Button about = makeDialogButton("About & privacy",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        showAboutDialog();
+                    }
+                });
         Button close = makeDialogButton("Close",
                 COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
                 new View.OnClickListener() {
@@ -908,10 +1184,77 @@ public class MainActivity extends Activity implements
                         dialog.dismiss();
                     }
                 });
-        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
-        closeParams.topMargin = dp(18);
-        card.addView(close, closeParams);
+        card.addView(dialogButtonRow(about, close));
+        showDialog(dialog, card);
+    }
+
+    // About / privacy (v1.17). The privacy page is committed in the
+    // project repository; do not claim its public URL works until
+    // GitHub Pages is enabled, so it is shown as plain text only.
+    private void showAboutDialog() {
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
+                "Compass Map", "Version 1.17"));
+        String[] lines = new String[]{
+                "Your location stays on this device. Compass Map has "
+                        + "no account and sends no location to us.",
+                "Saved spots are stored only on this device, unless "
+                        + "you export or share them yourself.",
+                "Map tiles come from OpenStreetMap, so tile requests "
+                        + "go to OpenStreetMap servers like any map app.",
+                "Map data \u00A9 OpenStreetMap contributors.",
+                "Privacy page: committed in the project repository. "
+                        + "It will be at "
+                        + "ktlunhk.github.io/CompassMap/privacy.html "
+                        + "once GitHub Pages is enabled."};
+        for (int i = 0; i < lines.length; i++) {
+            TextView line = new TextView(this);
+            line.setText(lines[i]);
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            line.setTextColor(COLOR_INK);
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lineParams.topMargin = dp(12);
+            card.addView(line, lineParams);
+        }
+        LinearLayout emailRow = makeActionRow("\u2709", COLOR_CHIP_BG,
+                COLOR_ACCENT, "ktlunhk@gmail.com",
+                "Tap to copy, or use Email below", COLOR_INK);
+        emailRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                copyToClipboard("Compass Map contact",
+                        "ktlunhk@gmail.com");
+                toast("Email address copied.");
+            }
+        });
+        card.addView(emailRow);
+        Button email = makeDialogButton("Email",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        try {
+                            Intent intent = new Intent(Intent.ACTION_SENDTO,
+                                    Uri.parse("mailto:ktlunhk@gmail.com"));
+                            intent.putExtra(Intent.EXTRA_SUBJECT,
+                                    "Compass Map 1.17");
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            copyToClipboard("Compass Map contact",
+                                    "ktlunhk@gmail.com");
+                            toast("No email app found. Address copied.");
+                        }
+                    }
+                });
+        Button close = makeDialogButton("Close",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        card.addView(dialogButtonRow(email, close));
         showDialog(dialog, card);
     }
 
@@ -919,9 +1262,57 @@ public class MainActivity extends Activity implements
         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
     }
 
+    private void copyToClipboard(String label, String text) {
+        try {
+            android.content.ClipboardManager clipboard =
+                    (android.content.ClipboardManager) getSystemService(
+                            Context.CLIPBOARD_SERVICE);
+            if (clipboard != null) {
+                clipboard.setPrimaryClip(
+                        android.content.ClipData.newPlainText(label, text));
+            }
+        } catch (Throwable ignored) {
+            // Clipboard is a nicety, never a crash.
+        }
+    }
+
+    private void updateScreenButton() {
+        if (screenButton == null) return;
+        if (keepScreenOnWhileGuiding) {
+            screenButton.setText("Screen on");
+            screenButton.setTextColor(Color.WHITE);
+            screenButton.setBackground(buttonBg(
+                    Color.rgb(234, 88, 12), Color.rgb(194, 65, 12), 999));
+            screenButton.setContentDescription(
+                    "Keep screen on while guiding: on. Tap to turn off.");
+        } else {
+            screenButton.setText("Screen off");
+            screenButton.setTextColor(COLOR_MUTED);
+            screenButton.setBackground(buttonBg(Color.WHITE,
+                    Color.rgb(255, 237, 213), 999));
+            screenButton.setContentDescription(
+                    "Keep screen on while guiding: off. Tap to turn on.");
+        }
+    }
+
+    private void applyKeepScreenOn() {
+        try {
+            if (guideSpot >= 0 && keepScreenOnWhileGuiding) {
+                getWindow().addFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            } else {
+                getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            }
+        } catch (Throwable ignored) {
+            // Never let a window flag stop guiding.
+        }
+    }
+
     // ---------- Map callbacks ----------
 
     public void onMapDragged() {
+        userInteractedWithMap = true;
         if (followMe) {
             followMe = false;
             updateRecenterButton();
@@ -956,11 +1347,58 @@ public class MainActivity extends Activity implements
     }
 
     private void showDialog(final Dialog dialog, final View content) {
+        // Landscape / small-screen safety: keep the drag handle and
+        // the final button row outside a height-capped ScrollView
+        // holding everything between them, so buttons stay reachable
+        // and sideways dragging has room (width capped at 420dp).
+        if (content instanceof LinearLayout
+                && content.getTag() == null) {
+            LinearLayout card = (LinearLayout) content;
+            if (card.getChildCount() >= 3) {
+                card.setTag("scroll-wrapped");
+                View footer = card.getChildAt(card.getChildCount() - 1);
+                boolean footerIsButtons = footer instanceof Button
+                        || footer instanceof LinearLayout;
+                if (footerIsButtons) {
+                    card.removeView(footer);
+                    LinearLayout middle = new LinearLayout(this);
+                    middle.setOrientation(LinearLayout.VERTICAL);
+                    while (card.getChildCount() > 1) {
+                        View child = card.getChildAt(1);
+                        card.removeView(child);
+                        middle.addView(child);
+                    }
+                    ScrollView scroll = new ScrollView(this) {
+                        protected void onMeasure(int widthSpec,
+                                                 int heightSpec) {
+                            int maxH = (int) (getResources()
+                                    .getDisplayMetrics().heightPixels
+                                    * 0.8f) - dp(150);
+                            if (maxH < dp(140)) maxH = dp(140);
+                            int capped = MeasureSpec.makeMeasureSpec(
+                                    maxH, MeasureSpec.AT_MOST);
+                            super.onMeasure(widthSpec, capped);
+                        }
+                    };
+                    scroll.setVerticalScrollBarEnabled(false);
+                    scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+                    scroll.addView(middle, new ScrollView.LayoutParams(
+                            ScrollView.LayoutParams.MATCH_PARENT,
+                            ScrollView.LayoutParams.WRAP_CONTENT));
+                    card.addView(scroll, new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT));
+                    card.addView(footer);
+                }
+            }
+        }
         makeDialogDraggable(dialog, content);
         dialog.setContentView(content);
         dialog.show();
         if (dialog.getWindow() != null) {
-            int width = getResources().getDisplayMetrics().widthPixels - dp(40);
+            int screenW = getResources().getDisplayMetrics().widthPixels;
+            int width = Math.min(screenW - dp(80), dp(420));
+            if (width < dp(240)) width = Math.min(screenW - dp(24), dp(420));
             dialog.getWindow().setLayout(width,
                     WindowManager.LayoutParams.WRAP_CONTENT);
         }
@@ -1036,6 +1474,20 @@ public class MainActivity extends Activity implements
         });
     }
 
+    // A scrollable list inside a scrollable dialog must not let the
+    // outer ScrollView steal its drags.
+    private void keepOwnTouches(final ScrollView scroll) {
+        scroll.setOnTouchListener(new View.OnTouchListener() {
+            public boolean onTouch(View v, MotionEvent event) {
+                if (scroll.getParent() != null) {
+                    scroll.getParent().requestDisallowInterceptTouchEvent(
+                            true);
+                }
+                return false;
+            }
+        });
+    }
+
     private LinearLayout dialogCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
@@ -1055,7 +1507,7 @@ public class MainActivity extends Activity implements
     private TextView dialogTitle(String text) {
         TextView title = new TextView(this);
         title.setText(text);
-        title.setTextSize(19);
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         title.setTextColor(COLOR_INK);
         return title;
@@ -1064,7 +1516,7 @@ public class MainActivity extends Activity implements
     private TextView dialogSubtitle(String text) {
         TextView sub = new TextView(this);
         sub.setText(text);
-        sub.setTextSize(13);
+        sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         sub.setTextColor(COLOR_MUTED);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -1077,7 +1529,7 @@ public class MainActivity extends Activity implements
     private TextView makeIconCircle(String glyph, int bg, int fg, int sizeDp) {
         TextView icon = new TextView(this);
         icon.setText(glyph);
-        icon.setTextSize(17);
+        icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
         icon.setTypeface(Typeface.DEFAULT_BOLD);
         icon.setTextColor(fg);
         icon.setGravity(Gravity.CENTER);
@@ -1111,7 +1563,7 @@ public class MainActivity extends Activity implements
                                     View.OnClickListener listener) {
         Button b = new Button(this);
         b.setText(text);
-        b.setTextSize(14.5f);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
         b.setTextColor(fg);
@@ -1119,6 +1571,8 @@ public class MainActivity extends Activity implements
         b.setStateListAnimator(null);
         b.setElevation(0);
         b.setBackground(buttonBg(bg, pressed, 14));
+        b.setMinHeight(dp(48));
+        b.setContentDescription(text.replaceAll("^[^A-Za-z]+", "").trim());
         b.setOnClickListener(listener);
         return b;
     }
@@ -1163,7 +1617,7 @@ public class MainActivity extends Activity implements
         columnParams.leftMargin = dp(12);
         TextView titleView = new TextView(this);
         titleView.setText(title);
-        titleView.setTextSize(15.5f);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         titleView.setTypeface(
                 Typeface.create("sans-serif-medium", Typeface.NORMAL));
         titleView.setTextColor(titleColor);
@@ -1173,7 +1627,7 @@ public class MainActivity extends Activity implements
         if (subtitle != null) {
             TextView subView = new TextView(this);
             subView.setText(subtitle);
-            subView.setTextSize(12.5f);
+            subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             subView.setTextColor(COLOR_MUTED);
             subView.setSingleLine(true);
             subView.setEllipsize(TextUtils.TruncateAt.END);
@@ -1182,7 +1636,7 @@ public class MainActivity extends Activity implements
         row.addView(column, columnParams);
         TextView chevron = new TextView(this);
         chevron.setText("\u203A");
-        chevron.setTextSize(22);
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         chevron.setTextColor(Color.rgb(148, 163, 184));
         row.addView(chevron);
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
@@ -1190,6 +1644,9 @@ public class MainActivity extends Activity implements
                 LinearLayout.LayoutParams.WRAP_CONTENT);
         rowParams.topMargin = dp(9);
         row.setLayoutParams(rowParams);
+        row.setFocusable(true);
+        row.setContentDescription(subtitle == null
+                ? title : title + ". " + subtitle);
         return row;
     }
 
@@ -1203,7 +1660,7 @@ public class MainActivity extends Activity implements
 
         TextView label = new TextView(this);
         label.setText("NAME");
-        label.setTextSize(11);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setTextColor(COLOR_MUTED);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
@@ -1219,7 +1676,7 @@ public class MainActivity extends Activity implements
         input.setText(defaultName);
         input.setSelectAllOnFocus(true);
         input.setSingleLine(true);
-        input.setTextSize(16);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         input.setTextColor(COLOR_INK);
         input.setHint("Spot name");
         input.setHintTextColor(Color.rgb(148, 163, 184));
@@ -1243,13 +1700,15 @@ public class MainActivity extends Activity implements
                     public void onClick(View v) {
                         String name = input.getText().toString().trim();
                         if (name.length() == 0) name = defaultSpotName();
-                        spots.add(new Spot(name, lat, lon,
-                                System.currentTimeMillis()));
-                        SpotStore.save(MainActivity.this, spots);
-                        selectedSpot = spots.size() - 1;
-                        refreshMapSpots();
-                        dialog.dismiss();
-                        toast("Saved: " + name);
+                        final String finalName = name;
+                        Spot duplicate = findDuplicateSpot(name, lat, lon);
+                        if (duplicate == null) {
+                            dialog.dismiss();
+                            doSaveSpot(finalName, lat, lon);
+                        } else {
+                            showDuplicateWarning(duplicate, finalName,
+                                    lat, lon, dialog);
+                        }
                     }
                 });
         card.addView(dialogButtonRow(cancel, save));
@@ -1261,6 +1720,85 @@ public class MainActivity extends Activity implements
                     WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
                             | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
         }
+    }
+
+    private void doSaveSpot(String name, double lat, double lon) {
+        spots.add(new Spot(name, lat, lon, System.currentTimeMillis()));
+        SpotStore.save(this, spots);
+        selectedSpot = spots.size() - 1;
+        refreshMapSpots();
+        toast("Saved: " + name);
+    }
+
+    // A spot within 25 m whose name is the same or very similar.
+    private Spot findDuplicateSpot(String name, double lat, double lon) {
+        for (int i = 0; i < spots.size(); i++) {
+            Spot existing = spots.get(i);
+            if (distanceMetres(lat, lon, existing.lat, existing.lon) <= 25
+                    && namesSimilar(name, existing.name)) {
+                return existing;
+            }
+        }
+        return null;
+    }
+
+    private boolean namesSimilar(String a, String b) {
+        String na = a.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+        String nb = b.toLowerCase(Locale.US).replaceAll("[^a-z0-9]", "");
+        if (na.length() == 0 || nb.length() == 0) return false;
+        if (na.equals(nb)) return true;
+        if (na.length() >= 3 && nb.length() >= 3
+                && (na.indexOf(nb) >= 0 || nb.indexOf(na) >= 0)) {
+            return true;
+        }
+        if (na.length() >= 4 && nb.length() >= 4
+                && Math.abs(na.length() - nb.length()) <= 2) {
+            // Small edit-distance check (names are short).
+            int[][] d = new int[na.length() + 1][nb.length() + 1];
+            for (int i = 0; i <= na.length(); i++) d[i][0] = i;
+            for (int j = 0; j <= nb.length(); j++) d[0][j] = j;
+            for (int i = 1; i <= na.length(); i++) {
+                for (int j = 1; j <= nb.length(); j++) {
+                    int cost = na.charAt(i - 1) == nb.charAt(j - 1) ? 0 : 1;
+                    d[i][j] = Math.min(Math.min(d[i - 1][j] + 1,
+                            d[i][j - 1] + 1), d[i - 1][j - 1] + cost);
+                }
+            }
+            return d[na.length()][nb.length()] <= 2;
+        }
+        return false;
+    }
+
+    private void showDuplicateWarning(Spot duplicate, final String name,
+                                      final double lat, final double lon,
+                                      final Dialog saveDialog) {
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u26A0",
+                Color.rgb(254, 243, 199), Color.rgb(146, 64, 14),
+                "Similar spot nearby",
+                "\u201C" + duplicate.name + "\u201D is already saved "
+                        + formatDistance(distanceMetres(lat, lon,
+                                duplicate.lat, duplicate.lon))
+                        + ". Save another one here?"));
+        Button cancel = makeDialogButton("Cancel",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button saveAnyway = makeDialogButton("Save anyway",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        if (saveDialog != null) saveDialog.dismiss();
+                        doSaveSpot(name, lat, lon);
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, saveAnyway));
+        showDialog(dialog, card);
     }
 
     private void showSpotsList() {
@@ -1326,7 +1864,7 @@ public class MainActivity extends Activity implements
             TextView emptySub = new TextView(this);
             emptySub.setText("Tap Save to keep your current location,\n"
                     + "or long-press anywhere on the map.");
-            emptySub.setTextSize(13);
+            emptySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
             emptySub.setTextColor(COLOR_MUTED);
             emptySub.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams emptySubParams =
@@ -1350,7 +1888,12 @@ public class MainActivity extends Activity implements
                         public void onClick(View v) {
                             dialog.dismiss();
                             if (hasLocation) {
-                                promptSaveSpot(curLat, curLon, defaultSpotName());
+                                confirmIfStale("Save", new Runnable() {
+                                    public void run() {
+                                        promptSaveSpot(curLat, curLon,
+                                                defaultSpotName());
+                                    }
+                                });
                             } else {
                                 toast("No GPS fix yet. Long-press the map "
                                         + "to save a spot there.");
@@ -1391,6 +1934,7 @@ public class MainActivity extends Activity implements
                 list.addView(row);
             }
             ScrollView scroll = new ScrollView(this);
+            keepOwnTouches(scroll);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
             scroll.addView(list);
@@ -1458,7 +2002,7 @@ public class MainActivity extends Activity implements
         share.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
-                shareLocation(s.name, s.lat, s.lon);
+                shareLocation(s.name, s.lat, s.lon, false);
             }
         });
         card.addView(share);
@@ -1473,17 +2017,6 @@ public class MainActivity extends Activity implements
             }
         });
         card.addView(edit);
-
-        LinearLayout cache = makeActionRow("\u2913", COLOR_CHIP_BG,
-                COLOR_ACCENT, "Cache this area",
-                "Save map tiles here for offline use", COLOR_INK);
-        cache.setOnClickListener(new View.OnClickListener() {
-            public void onClick(View v) {
-                dialog.dismiss();
-                cacheSpotArea(s);
-            }
-        });
-        card.addView(cache);
 
         LinearLayout delete = makeActionRow("\u2715",
                 Color.rgb(254, 226, 226), Color.rgb(211, 47, 47),
@@ -1548,7 +2081,7 @@ public class MainActivity extends Activity implements
 
         TextView label = new TextView(this);
         label.setText("NAME");
-        label.setTextSize(11);
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setTextColor(COLOR_MUTED);
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
@@ -1564,7 +2097,7 @@ public class MainActivity extends Activity implements
         input.setText(spot.name);
         input.setSelectAllOnFocus(true);
         input.setSingleLine(true);
-        input.setTextSize(16);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
         input.setTextColor(COLOR_INK);
         input.setHint("Spot name");
         input.setHintTextColor(Color.rgb(148, 163, 184));
@@ -1578,7 +2111,7 @@ public class MainActivity extends Activity implements
         final TextView coordsText = new TextView(this);
         coordsText.setText(String.format(Locale.US, "%.6f, %.6f",
                 editedLatLon[0], editedLatLon[1]));
-        coordsText.setTextSize(13);
+        coordsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         coordsText.setTypeface(Typeface.MONOSPACE);
         coordsText.setTextColor(COLOR_MUTED);
         LinearLayout.LayoutParams coordsParams = new LinearLayout.LayoutParams(
@@ -1647,6 +2180,7 @@ public class MainActivity extends Activity implements
     private void showSpotOnMap(int index) {
         Spot s = spots.get(index);
         selectedSpot = index;
+        userInteractedWithMap = true;
         followMe = false;
         updateRecenterButton();
         mapView.setCenter(s.lat, s.lon);
@@ -1676,6 +2210,10 @@ public class MainActivity extends Activity implements
                 Color.rgb(211, 47, 47), Color.rgb(153, 27, 27), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
+                        deletedSpot = s;
+                        deletedIndex = index;
+                        deletedWasGuide = guideSpot == index;
+                        deletedWasSelected = selectedSpot == index;
                         spots.remove(index);
                         SpotStore.save(MainActivity.this, spots);
                         if (selectedSpot == index) selectedSpot = -1;
@@ -1688,11 +2226,59 @@ public class MainActivity extends Activity implements
                         }
                         refreshMapSpots();
                         dialog.dismiss();
-                        toast("Deleted: " + s.name);
+                        showUndoBar("Deleted: " + s.name);
                     }
                 });
         card.addView(dialogButtonRow(cancel, delete));
         showDialog(dialog, card);
+    }
+
+    private void showUndoBar(String text) {
+        if (undoBar == null) {
+            toast(text);
+            return;
+        }
+        undoText.setText(text);
+        undoBar.setVisibility(View.VISIBLE);
+        undoBar.bringToFront();
+        undoHandler.removeCallbacks(undoHideRunnable);
+        undoHandler.postDelayed(undoHideRunnable, 5000);
+    }
+
+    private void hideUndoBar() {
+        if (undoBar != null) undoBar.setVisibility(View.GONE);
+        deletedSpot = null;
+        deletedIndex = -1;
+        deletedWasGuide = false;
+        deletedWasSelected = false;
+    }
+
+    private void undoDeleteSpot() {
+        if (deletedSpot == null) {
+            hideUndoBar();
+            return;
+        }
+        Spot spot = deletedSpot;
+        int index = deletedIndex;
+        boolean wasGuide = deletedWasGuide;
+        boolean wasSelected = deletedWasSelected;
+        undoHandler.removeCallbacks(undoHideRunnable);
+        hideUndoBar();
+        if (index < 0) index = 0;
+        if (index > spots.size()) index = spots.size();
+        spots.add(index, spot);
+        if (selectedSpot >= index) selectedSpot++;
+        if (guideSpot >= index) guideSpot++;
+        if (wasSelected) selectedSpot = index;
+        if (wasGuide) {
+            guideSpot = index;
+            followMe = true;
+            updateRecenterButton();
+        }
+        SpotStore.save(this, spots);
+        refreshMapSpots();
+        updateGuide();
+        toast("Restored: " + spot.name);
     }
 
     private void refreshMapSpots() {
@@ -1701,7 +2287,20 @@ public class MainActivity extends Activity implements
 
     // ---------- Guide to a spot ----------
 
-    private void startGuide(int index) {
+    private void startGuide(final int index) {
+        if (index < 0 || index >= spots.size()) return;
+        if (hasLocation) {
+            confirmIfStale("Guide", new Runnable() {
+                public void run() {
+                    startGuideConfirmed(index);
+                }
+            });
+        } else {
+            startGuideConfirmed(index);
+        }
+    }
+
+    private void startGuideConfirmed(int index) {
         if (index < 0 || index >= spots.size()) return;
         guideArrivedVibrated = false;
         guideSpot = index;
@@ -1710,6 +2309,7 @@ public class MainActivity extends Activity implements
         updateRecenterButton();
         refreshMapSpots();
         updateGuide();
+        refreshLocationRate();
         toast("Guiding to " + spots.get(index).name
                 + ". Tap the orange bar to stop.");
     }
@@ -1717,7 +2317,8 @@ public class MainActivity extends Activity implements
     private void stopGuide() {
         guideArrivedVibrated = false;
         guideSpot = -1;
-        updateGuide();
+        updateGuide(); // also clears FLAG_KEEP_SCREEN_ON
+        refreshLocationRate();
         toast("Guide off.");
     }
 
@@ -1725,14 +2326,18 @@ public class MainActivity extends Activity implements
         if (guideSpot < 0 || guideSpot >= spots.size()) {
             guideSpot = -1;
             lastGuideText = null;
+            if (guideBar != null) guideBar.setVisibility(View.GONE);
             guideText.setVisibility(View.GONE);
+            applyKeepScreenOn();
             compassView.setGuideBearing(0, false);
             mapView.setGuideTarget(0, 0, false);
             return;
         }
         Spot s = spots.get(guideSpot);
         mapView.setGuideTarget(s.lat, s.lon, true);
+        if (guideBar != null) guideBar.setVisibility(View.VISIBLE);
         guideText.setVisibility(View.VISIBLE);
+        applyKeepScreenOn();
         if (!hasLocation) {
             String waiting = "Guide: " + s.name + " (waiting for GPS)   \u2715";
             if (!waiting.equals(lastGuideText)) {
@@ -1743,6 +2348,7 @@ public class MainActivity extends Activity implements
             return;
         }
         double dist = distanceMetres(curLat, curLon, s.lat, s.lon);
+        if (dist > 25) guideArrivedVibrated = false; // re-arm arrival
         float bearing = bearingDegrees(curLat, curLon, s.lat, s.lon);
         compassView.setGuideBearing(bearing, true);
         String arrow = "\u2191";
@@ -1781,7 +2387,9 @@ public class MainActivity extends Activity implements
         }
         String text = arrow + " " + s.name + ": " + formatDistance(dist)
                 + ", bearing " + Math.round(bearing) + "\u00B0 "
-                + cardinal(bearing) + turn + "   \u2715";
+                + cardinal(bearing) + turn
+                + (headingUnreliable ? " (compass unreliable)" : "")
+                + "   \u2715";
         if (!text.equals(lastGuideText)) {
             lastGuideText = text;
             guideText.setText(text);
@@ -1800,11 +2408,25 @@ public class MainActivity extends Activity implements
         return (float) ((deg + 360) % 360);
     }
 
-    private void shareLocation(String name, double lat, double lon) {
+    private void shareLocation(String name, double lat, double lon,
+                               boolean isCurrent) {
         String coords = String.format(Locale.US, "%.6f, %.6f", lat, lon);
         String link = String.format(Locale.US,
                 "https://maps.google.com/?q=%.6f,%.6f", lat, lon);
-        String text = name + "\n" + coords + "\n" + link;
+        String text = name + "\n" + coords;
+        if (isCurrent) {
+            StringBuilder detail = new StringBuilder();
+            if (lastFixAccuracy > 0) {
+                detail.append("\u00B1").append(Math.round(lastFixAccuracy))
+                        .append(" m");
+            }
+            if (detail.length() > 0) detail.append(", ");
+            if (lastKnownOnly) detail.append("last known, ");
+            detail.append(lastFixTime > 0
+                    ? formatAge(lastFixTime) : "age unknown");
+            text += " (" + detail.toString() + ")";
+        }
+        text += "\n" + link;
         Intent intent = new Intent(Intent.ACTION_SEND);
         intent.setType("text/plain");
         intent.putExtra(Intent.EXTRA_SUBJECT, name);
@@ -1848,6 +2470,51 @@ public class MainActivity extends Activity implements
                 == PackageManager.PERMISSION_GRANTED;
     }
 
+    private boolean isApproximateOnly() {
+        if (Build.VERSION.SDK_INT < 23) return false;
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)
+                != PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(
+                        Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void showPermissionDeniedDialog() {
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u25CE",
+                Color.rgb(254, 226, 226), Color.rgb(153, 27, 27),
+                "Location permission off",
+                "Compass Map cannot show your position without it. "
+                        + "The map, spots and Go still work. "
+                        + "You can allow it in Settings."));
+        Button cancel = makeDialogButton("Cancel",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button settings = makeDialogButton("Open Settings",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        try {
+                            Intent intent = new Intent(
+                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                    Uri.parse("package:" + getPackageName()));
+                            startActivity(intent);
+                        } catch (Exception e) {
+                            toast("Open Settings, Apps, Compass Map, "
+                                    + "Permissions.");
+                        }
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, settings));
+        showDialog(dialog, card);
+    }
+
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -1860,7 +2527,7 @@ public class MainActivity extends Activity implements
                 detailText.setText("Map still works: drag and pinch to explore.");
                 setGpsStatus("\u25CF No permission",
                         Color.rgb(254, 226, 226), Color.rgb(153, 27, 27));
-                toast("Location permission denied.");
+                showPermissionDeniedDialog();
             }
         }
     }
@@ -1888,23 +2555,71 @@ public class MainActivity extends Activity implements
 
     private void startLocationUpdates() {
         if (locationManager == null || !hasLocationPermission()) return;
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                        LocationManager.GPS_PROVIDER, 1000, 1, this);
-            }
-        } catch (Exception e) {
-            // Ignore: network provider below may still work.
-        }
-        try {
-            if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(
-                        LocationManager.NETWORK_PROVIDER, 2000, 5, this);
-            }
-        } catch (Exception e) {
-            // Ignore.
-        }
+        locationUpdatesActive = true;
+        boolean fast = followMe || guideSpot >= 0;
+        boolean wantNetwork = !hasGoodGpsFix
+                || (lastGpsFixTime > 0
+                        && System.currentTimeMillis() - lastGpsFixTime
+                                > 60000);
+        registerLocationProviders(fast, wantNetwork);
         checkGpsEnabled();
+    }
+
+    // Re-register only when the desired rate / provider set changes.
+    private void refreshLocationRate() {
+        if (!locationUpdatesActive || locationManager == null
+                || !hasLocationPermission()) {
+            return;
+        }
+        boolean fast = followMe || guideSpot >= 0;
+        boolean wantNetwork = !hasGoodGpsFix
+                || (lastGpsFixTime > 0
+                        && System.currentTimeMillis() - lastGpsFixTime
+                                > 60000);
+        if (fast == currentFastRate && wantNetwork == networkRegistered) {
+            return;
+        }
+        registerLocationProviders(fast, wantNetwork);
+    }
+
+    private void registerLocationProviders(boolean fast,
+                                           boolean includeNetwork) {
+        if (locationManager == null) return;
+        currentFastRate = fast;
+        networkRegistered = includeNetwork;
+        try {
+            locationManager.removeUpdates(this);
+        } catch (Exception e) {
+            // ignore
+        }
+        // Register unconditionally, even if a provider is currently
+        // disabled, so onProviderEnabled fires when it is turned on.
+        // Battery: 1 s / 1 m while following or guiding, otherwise
+        // 5 s / 10 m; network only until GPS is good (see below).
+        try {
+            locationManager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    fast ? 1000 : 5000, fast ? 1 : 10, this);
+        } catch (SecurityException e) {
+            // e.g. approximate-only permission
+        } catch (IllegalArgumentException e) {
+            // No GPS provider on this device.
+        } catch (Exception e) {
+            // Network provider below may still work.
+        }
+        if (includeNetwork) {
+            try {
+                locationManager.requestLocationUpdates(
+                        LocationManager.NETWORK_PROVIDER,
+                        fast ? 2000 : 5000, fast ? 5 : 10, this);
+            } catch (SecurityException e) {
+                // ignore
+            } catch (IllegalArgumentException e) {
+                // No network provider on this device.
+            } catch (Exception e) {
+                // ignore
+            }
+        }
     }
 
     private void checkGpsEnabled() {
@@ -1964,70 +2679,156 @@ public class MainActivity extends Activity implements
     }
 
     private void applyLocation(Location location, boolean isLastKnown) {
+        // A last-known fix must never overwrite a fresh one.
+        if (isLastKnown && hasLocation && !lastKnownOnly) return;
         lastLocation = location;
-        if (!isLastKnown) {
-            lastFixTime = System.currentTimeMillis();
-            if (locationStale) {
-                locationStale = false;
-                mapView.setLocationStale(false);
-            }
-        }
+        long fixTime = location.getTime();
+        if (fixTime <= 0) fixTime = System.currentTimeMillis();
+        lastFixTime = fixTime; // fix time, not receipt time
+        lastKnownOnly = isLastKnown;
+        lastFixAccuracy = location.hasAccuracy()
+                ? location.getAccuracy() : 0;
+        long ageMs = System.currentTimeMillis() - fixTime;
+        locationStale = isLastKnown || ageMs > 30000;
         hasLocation = true;
         curLat = location.getLatitude();
         curLon = location.getLongitude();
-        try {
-            float altitude = location.hasAltitude()
-                    ? (float) location.getAltitude() : 0f;
-            declination = new GeomagneticField((float) curLat, (float) curLon,
-                    altitude, System.currentTimeMillis()).getDeclination();
-        } catch (Exception e) {
-            // Keep the previous declination value.
+        // Declination changes slowly: recompute only after ~10 km.
+        if (!hasDeclinationPoint
+                || distanceMetres(declinationLat, declinationLon,
+                        curLat, curLon) >= 10000) {
+            try {
+                float altitude = location.hasAltitude()
+                        ? (float) location.getAltitude() : 0f;
+                declination = new GeomagneticField((float) curLat,
+                        (float) curLon, altitude,
+                        System.currentTimeMillis()).getDeclination();
+                declinationLat = curLat;
+                declinationLon = curLon;
+                hasDeclinationPoint = true;
+            } catch (Exception e) {
+                // Keep the previous declination value.
+            }
         }
-        float accuracy = location.hasAccuracy() ? location.getAccuracy() : 0;
+        float accuracy = lastFixAccuracy;
         mapView.setCurrentLocation(curLat, curLon, accuracy);
+        mapView.setLocationStale(locationStale);
+
+        // Good GPS fix: drop the network provider to save battery.
+        // It is re-registered if GPS goes stale (checkStaleFix).
+        if (!isLastKnown
+                && LocationManager.GPS_PROVIDER.equals(
+                        location.getProvider())) {
+            lastGpsFixTime = fixTime;
+            if (accuracy > 0 && accuracy <= 30 && !hasGoodGpsFix) {
+                hasGoodGpsFix = true;
+                refreshLocationRate();
+            }
+        }
 
         if (firstFix && !isLastKnown) {
             firstFix = false;
-            followMe = true;
-            mapView.setCenter(curLat, curLon);
-            mapView.setZoom(17);
+            if (!userInteractedWithMap) {
+                followMe = true;
+                mapView.setCenter(curLat, curLon);
+                mapView.setZoom(17);
+            } else {
+                // User already panned/zoomed: show the dot only.
+                followMe = false;
+            }
             updateRecenterButton();
-        } else if (followMe || isLastKnown) {
+        } else if (isLastKnown) {
+            if (!userInteractedWithMap) {
+                mapView.setCenter(curLat, curLon);
+                ensureCloseZoom();
+            }
+        } else if (followMe) {
             mapView.setCenter(curLat, curLon);
-            if (isLastKnown) ensureCloseZoom();
         }
 
-        infoText.setText(String.format(Locale.US, "%.6f, %.6f", curLat, curLon));
+        infoText.setText(String.format(Locale.US, "%.6f, %.6f",
+                curLat, curLon));
         StringBuilder sb = new StringBuilder();
         if (accuracy > 0) {
             sb.append("\u00B1").append(Math.round(accuracy)).append(" m");
         }
         if (location.hasAltitude()) {
             if (sb.length() > 0) sb.append("  \u2022  ");
-            sb.append("alt ").append(Math.round(location.getAltitude())).append(" m");
+            sb.append("alt ").append(Math.round(location.getAltitude()))
+                    .append(" m");
         }
         if (location.hasSpeed() && location.getSpeed() > 0.5f) {
             if (sb.length() > 0) sb.append("  \u2022  ");
-            sb.append(String.format(Locale.US, "%.1f km/h", location.getSpeed() * 3.6f));
+            sb.append(String.format(Locale.US, "%.1f km/h",
+                    location.getSpeed() * 3.6f));
         }
-        if (location.getProvider() != null) {
+        if (isApproximateOnly()) {
+            if (sb.length() > 0) sb.append("  \u2022  ");
+            sb.append("approximate location");
+        } else if (location.getProvider() != null) {
             if (sb.length() > 0) sb.append("  \u2022  ");
             sb.append(location.getProvider());
         }
-        if (isLastKnown) {
+        if (isLastKnown || ageMs > 60000) {
             if (sb.length() > 0) sb.append("  \u2022  ");
-            sb.append(formatAge(location.getTime()));
+            if (isLastKnown) sb.append("last known, ");
+            sb.append(formatAge(fixTime));
         }
         detailText.setText(sb.length() > 0 ? sb.toString()
-                : (isLastKnown ? "Last known location" : "Location fix received"));
-        if (isLastKnown) {
+                : (isLastKnown ? "Last known location"
+                        : "Location fix received"));
+        if (isApproximateOnly()) {
+            setGpsStatus("\u25CF Approximate",
+                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+        } else if (isLastKnown) {
             setGpsStatus("\u25CF Last known",
                     Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+        } else if (locationStale) {
+            setGpsStatus("\u25CF Last fix " + formatAge(fixTime),
+                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
         } else {
-            setGpsStatus("\u25CF Location fixed",
+            setGpsStatus("\u25CF Fixed",
                     Color.rgb(220, 252, 231), Color.rgb(22, 101, 52));
         }
         updateGuide();
+    }
+
+    // Warn before Save / Share / Guide on an old or last-known fix.
+    private void confirmIfStale(String action, final Runnable proceed) {
+        boolean stale = hasLocation && (lastKnownOnly
+                || (lastFixTime > 0
+                        && System.currentTimeMillis() - lastFixTime
+                                > 120000));
+        if (!stale) {
+            proceed.run();
+            return;
+        }
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        String age = lastFixTime > 0 ? formatAge(lastFixTime) : "unknown";
+        card.addView(dialogHeader("\u26A0",
+                Color.rgb(254, 243, 199), Color.rgb(146, 64, 14),
+                "Position may be outdated",
+                "Position may be outdated (" + age
+                        + (lastKnownOnly ? ", last known" : "")
+                        + "). Continue?"));
+        Button cancel = makeDialogButton("Cancel",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button cont = makeDialogButton(action + " anyway",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        proceed.run();
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, cont));
+        showDialog(dialog, card);
     }
 
     public void onProviderDisabled(String provider) {
@@ -2037,9 +2838,14 @@ public class MainActivity extends Activity implements
     }
 
     public void onProviderEnabled(String provider) {
-        // Providers that were off at startup were never registered,
-        // so (re)register now that one has been turned on.
-        if (hasLocationPermission()) startLocationUpdates();
+        // Providers are registered unconditionally, so this fires
+        // when one is turned on; re-register to pick it up at the
+        // current rate straight away.
+        if (hasLocationPermission()) {
+            locationUpdatesActive = true;
+            registerLocationProviders(followMe || guideSpot >= 0,
+                    !hasGoodGpsFix);
+        }
         toast(provider + " location on.");
     }
 
@@ -2055,10 +2861,19 @@ public class MainActivity extends Activity implements
 
     public void onSensorChanged(SensorEvent event) {
         if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
-            lowPass(event.values, gravity);
+            if (!hasGravity) {
+                // Seed with the first sample: no startup swing from 0.
+                System.arraycopy(event.values, 0, gravity, 0, 3);
+            } else {
+                lowPass(event.values, gravity);
+            }
             hasGravity = true;
         } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
-            lowPass(event.values, geomagnetic);
+            if (!hasGeomagnetic) {
+                System.arraycopy(event.values, 0, geomagnetic, 0, 3);
+            } else {
+                lowPass(event.values, geomagnetic);
+            }
             hasGeomagnetic = true;
         } else {
             return;
@@ -2102,7 +2917,7 @@ public class MainActivity extends Activity implements
         compassView.setHeading(heading);
         mapView.setHeading(heading);
         String headingText = headingUnreliable
-                ? "Heading unreliable - figure-8"
+                ? "Heading unreliable"
                 : "Heading " + Math.round(heading) + "\u00B0 "
                         + cardinal(heading);
         if (!headingText.equals(lastHeadingText)) {
@@ -2133,21 +2948,38 @@ public class MainActivity extends Activity implements
             headingUnreliable = unreliable;
             lastHeadingText = null; // force the chip text to refresh
             if (unreliable) {
-                compassText.setText("Heading unreliable - figure-8");
-                lastHeadingText = "Heading unreliable - figure-8";
+                compassText.setText("Heading unreliable");
+                lastHeadingText = "Heading unreliable";
+            }
+            if (guideSpot >= 0) {
+                lastGuideText = null;
+                updateGuide();
             }
         }
     }
 
-    // Amber status + dimmed blue dot when the last fresh fix ages out.
+    // Amber status + dimmed blue dot when the fix (by its own
+    // timestamp) ages out, including a last-known-only position.
     private void checkStaleFix() {
+        // GPS stale for over a minute: bring the network provider
+        // back until the next good GPS fix.
+        if (hasGoodGpsFix && lastGpsFixTime > 0
+                && System.currentTimeMillis() - lastGpsFixTime > 60000) {
+            hasGoodGpsFix = false;
+            refreshLocationRate();
+        }
         if (!hasLocation || lastFixTime <= 0) return;
         long age = System.currentTimeMillis() - lastFixTime;
-        if (age > 30000) {
+        if (age > 30000 || lastKnownOnly) {
             locationStale = true;
             mapView.setLocationStale(true);
-            setGpsStatus("\u25CF Last fix " + formatAge(lastFixTime),
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+            if (isApproximateOnly()) {
+                setGpsStatus("\u25CF Approximate",
+                        Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+            } else {
+                setGpsStatus("\u25CF Last fix " + formatAge(lastFixTime),
+                        Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+            }
         }
     }
 
@@ -2178,12 +3010,17 @@ public class MainActivity extends Activity implements
         }
         staleHandler.removeCallbacks(staleRunnable);
         staleHandler.postDelayed(staleRunnable, 15000);
+        if (undoBar != null && undoBar.getVisibility() == View.VISIBLE) {
+            undoHandler.removeCallbacks(undoHideRunnable);
+            undoHandler.postDelayed(undoHideRunnable, 5000);
+        }
     }
 
     protected void onPause() {
         staleHandler.removeCallbacks(staleRunnable);
         super.onPause();
         if (sensorManager != null) sensorManager.unregisterListener(this);
+        locationUpdatesActive = false;
         if (locationManager != null) {
             try {
                 locationManager.removeUpdates(this);
@@ -2191,6 +3028,7 @@ public class MainActivity extends Activity implements
                 // ignore
             }
         }
+        undoHandler.removeCallbacks(undoHideRunnable);
     }
 
     // ---------- Go to coordinates ----------
@@ -2204,7 +3042,7 @@ public class MainActivity extends Activity implements
 
         final EditText input = new EditText(this);
         input.setSingleLine(true);
-        input.setTextSize(15);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         input.setTextColor(COLOR_INK);
         input.setHint("22.3193, 114.1694");
         input.setHintTextColor(Color.rgb(148, 163, 184));
@@ -2229,6 +3067,7 @@ public class MainActivity extends Activity implements
                             return;
                         }
                         dialog.dismiss();
+                        noteIfSwapped();
                         promptSaveSpot(ll[0], ll[1], "Dropped pin");
                     }
                 });
@@ -2256,6 +3095,8 @@ public class MainActivity extends Activity implements
                             return;
                         }
                         dialog.dismiss();
+                        noteIfSwapped();
+                        userInteractedWithMap = true;
                         followMe = false;
                         updateRecenterButton();
                         mapView.setCenter(ll[0], ll[1]);
@@ -2275,28 +3116,50 @@ public class MainActivity extends Activity implements
         }
     }
 
-    // Accepts "lat, lon", "geo:lat,lon", and maps links carrying
-    // q=lat,lon or @lat,lon. Returns null when nothing valid is found.
+    private void noteIfSwapped() {
+        if (lastParseSwapped) {
+            toast("Coordinates looked swapped (lon, lat) - corrected.");
+        }
+    }
+
+    // Accepts "lat, lon", "geo:lat,lon", "geo:0,0?q=lat,lon" and
+    // maps links. A Google !3d<lat>!4d<lon> pin beats the @ viewport
+    // centre, and q= beats the geo:0,0 placeholder. Lat/lon given
+    // swapped (lat out of range, swapped pair valid) is corrected
+    // and flagged in lastParseSwapped so the caller can say so.
     private double[] parseCoordinates(String text) {
+        lastParseSwapped = false;
         if (text == null) return null;
+        String cleaned = text.replace("%2C", ",").replace("%2c", ",");
         String num = "(-?\\d+(?:\\.\\d+)?)";
         String[] patterns = new String[]{
-                "(?:q=|@|geo:)\\s*" + num + "\\s*,\\s*" + num,
+                "!3d" + num + "!4d" + num,
+                "!4d" + num + "!3d" + num, // groups are lon, lat here
+                "(?:[?&]q=|^q=)\\s*" + num + "\\s*,\\s*" + num,
+                "geo:\\s*" + num + "\\s*,\\s*" + num,
+                "@" + num + "\\s*,\\s*" + num,
                 num + "\\s*,\\s*" + num};
         for (int i = 0; i < patterns.length; i++) {
-            Matcher m = Pattern.compile(patterns[i]).matcher(text);
-            if (m.find()) {
-                try {
-                    double lat = Double.parseDouble(m.group(1));
-                    double lon = Double.parseDouble(m.group(2));
-                    if (lat >= -90 && lat <= 90
-                            && lon >= -180 && lon <= 180) {
-                        return new double[]{lat, lon};
-                    }
-                    return null;
-                } catch (NumberFormatException e) {
-                    return null;
+            Matcher m = Pattern.compile(patterns[i]).matcher(cleaned);
+            if (!m.find()) continue;
+            try {
+                double first = Double.parseDouble(m.group(1));
+                double second = Double.parseDouble(m.group(2));
+                double lat = i == 1 ? second : first;
+                double lon = i == 1 ? first : second;
+                if (lat >= -90 && lat <= 90
+                        && lon >= -180 && lon <= 180) {
+                    return new double[]{lat, lon};
                 }
+                if (lon >= -90 && lon <= 90
+                        && lat >= -180 && lat <= 180) {
+                    lastParseSwapped = true;
+                    return new double[]{lon, lat};
+                }
+                // Not usable: try the next pattern (e.g. a geo:0,0
+                // placeholder or a place-name q= before real coords).
+            } catch (NumberFormatException e) {
+                // try next pattern
             }
         }
         return null;
@@ -2369,82 +3232,141 @@ public class MainActivity extends Activity implements
         }
     }
 
-    private void readSpotsImport(Uri uri) {
-        InputStream in = null;
-        try {
-            in = getContentResolver().openInputStream(uri);
-            if (in == null) throw new Exception("no input stream");
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) != -1) baos.write(buf, 0, n);
-            JSONArray arr = new JSONArray(baos.toString("UTF-8"));
-            int added = 0;
-            int skipped = 0;
-            for (int i = 0; i < arr.length(); i++) {
+    private void readSpotsImport(final Uri uri) {
+        toast("Importing spots...");
+        final ArrayList<Spot> existingSnapshot =
+                new ArrayList<Spot>(spots);
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                final ArrayList<Spot> candidates =
+                        new ArrayList<Spot>();
+                int skippedCount = 0;
+                String error = null;
+                InputStream in = null;
                 try {
-                    JSONObject o = arr.getJSONObject(i);
-                    String name = o.optString("name", "Spot").trim();
-                    if (name.length() == 0) name = "Spot";
-                    if (name.length() > 40) name = name.substring(0, 40);
-                    double lat = o.optDouble("lat", Double.NaN);
-                    double lon = o.optDouble("lon", Double.NaN);
-                    if (Double.isNaN(lat) || Double.isNaN(lon)
-                            || lat < -90 || lat > 90
-                            || lon < -180 || lon > 180) {
-                        skipped++;
-                        continue;
+                    in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new Exception("no input stream");
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > 2 * 1024 * 1024) {
+                            throw new Exception("file too large");
+                        }
+                        baos.write(buf, 0, n);
                     }
-                    boolean duplicate = false;
-                    for (int j = 0; j < spots.size(); j++) {
-                        Spot existing = spots.get(j);
-                        if (existing.name.equals(name)
-                                && Math.abs(existing.lat - lat) < 1e-6
-                                && Math.abs(existing.lon - lon) < 1e-6) {
-                            duplicate = true;
-                            break;
+                    JSONArray arr = new JSONArray(baos.toString("UTF-8"));
+                    for (int i = 0; i < arr.length(); i++) {
+                        if (existingSnapshot.size() + candidates.size()
+                                >= 500) {
+                            skippedCount++;
+                            continue;
+                        }
+                        try {
+                            JSONObject o = arr.getJSONObject(i);
+                            String name = o.optString("name", "Spot").trim();
+                            if (name.length() == 0) name = "Spot";
+                            if (name.length() > 40) {
+                                name = name.substring(0, 40);
+                            }
+                            double lat = o.optDouble("lat", Double.NaN);
+                            double lon = o.optDouble("lon", Double.NaN);
+                            if (Double.isNaN(lat) || Double.isNaN(lon)
+                                    || lat < -90 || lat > 90
+                                    || lon < -180 || lon > 180) {
+                                skippedCount++;
+                                continue;
+                            }
+                            if (isImportDuplicate(name, lat, lon,
+                                    existingSnapshot)
+                                    || isImportDuplicate(name, lat, lon,
+                                            candidates)) {
+                                skippedCount++;
+                                continue;
+                            }
+                            candidates.add(new Spot(name, lat, lon,
+                                    o.optLong("time",
+                                            System.currentTimeMillis())));
+                        } catch (Exception e) {
+                            skippedCount++;
                         }
                     }
-                    if (duplicate) {
-                        skipped++;
-                        continue;
-                    }
-                    spots.add(new Spot(name, lat, lon,
-                            o.optLong("time", System.currentTimeMillis())));
-                    added++;
                 } catch (Exception e) {
-                    skipped++;
+                    error = "file too large".equals(e.getMessage())
+                            ? "Import failed: file over 2 MB."
+                            : "Import failed: not a spots file.";
+                } finally {
+                    if (in != null) {
+                        try { in.close(); } catch (Exception e) { }
+                    }
                 }
-            }
-            if (added > 0) {
-                SpotStore.save(this, spots);
-                refreshMapSpots();
-            }
-            toast("Imported " + added + " spot(s), skipped " + skipped + ".");
-        } catch (Exception e) {
-            toast("Import failed: not a spots file.");
-        } finally {
-            if (in != null) {
-                try { in.close(); } catch (Exception e) { }
-            }
-        }
-    }
-
-    // ---------- Cache map tiles around a spot for offline use ----------
-
-    private void cacheSpotArea(final Spot spot) {
-        toast("Caching map area around " + spot.name + "...");
-        mapView.cacheArea(spot.lat, spot.lon,
-                new MapView.CacheCallback() {
-                    public void onCacheDone(int done, int total, int failed) {
-                        if (failed > 0) {
-                            toast("Cached " + done + "/" + total
-                                    + " tiles (" + failed + " failed).");
+                final int skippedFinal = skippedCount;
+                final String errorFinal = error;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (errorFinal != null) {
+                            toast(errorFinal);
+                            return;
+                        }
+                        int added = 0;
+                        int skipped = skippedFinal;
+                        Spot firstImported = null;
+                        for (int i = 0; i < candidates.size(); i++) {
+                            Spot candidate = candidates.get(i);
+                            if (spots.size() >= 500
+                                    || isImportDuplicate(candidate.name,
+                                            candidate.lat, candidate.lon,
+                                            spots)) {
+                                skipped++;
+                                continue;
+                            }
+                            spots.add(candidate);
+                            if (firstImported == null) {
+                                firstImported = candidate;
+                                selectedSpot = spots.size() - 1;
+                            }
+                            added++;
+                        }
+                        if (added > 0 && firstImported != null) {
+                            SpotStore.save(MainActivity.this, spots);
+                            refreshMapSpots();
+                            userInteractedWithMap = true;
+                            followMe = false;
+                            updateRecenterButton();
+                            mapView.setCenter(firstImported.lat,
+                                    firstImported.lon);
+                            ensureCloseZoom();
+                            toast("Imported " + added + " spot(s), skipped "
+                                    + skipped + ". Showing "
+                                    + firstImported.name + ".");
                         } else {
-                            toast("Map area cached: " + done
-                                    + " tiles for offline use.");
+                            toast("Imported 0 spot(s), skipped "
+                                    + skipped + ".");
                         }
                     }
                 });
+            }
+        });
+        thread.start();
     }
+
+    // Import dedupe: within 10 m of an existing spot whatever the
+    // name, or the same name within 100 m.
+    private boolean isImportDuplicate(String name, double lat, double lon,
+                                      ArrayList<Spot> against) {
+        for (int i = 0; i < against.size(); i++) {
+            Spot existing = against.get(i);
+            double dist = distanceMetres(lat, lon,
+                    existing.lat, existing.lon);
+            if (dist <= 10) return true;
+            if (dist <= 100
+                    && existing.name.equalsIgnoreCase(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
 }

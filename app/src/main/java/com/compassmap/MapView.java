@@ -16,9 +16,12 @@ import android.view.MotionEvent;
 import android.view.ScaleGestureDetector;
 import android.view.View;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -26,7 +29,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -39,10 +41,10 @@ import java.util.concurrent.Executors;
 // Plain Java: plain Java, no lambdas.
 public class MapView extends View {
 
-    public interface CacheCallback {
-        void onCacheDone(int done, int total, int failed);
-    }
-
+    // NOTE (v1.17): the cacheArea bulk-download feature and its
+    // CacheCallback interface were removed to comply with the OSM
+    // tile usage policy (no bulk / offline-area downloading). Tiles
+    // are fetched only for the area actually being viewed.
     public interface MapListener {
         void onMapDragged();
         void onLongPress(double lat, double lon);
@@ -84,7 +86,18 @@ public class MapView extends View {
     private boolean[] pinOnScreen = new boolean[0];
 
     private LruCache<String, Bitmap> tileCache;
-    private final HashSet<String> pending = new HashSet<String>();
+    // In-flight / queued tile keys mapped to the viewport generation
+    // that queued them, so a finishing stale task never clears the
+    // pending entry of a newer task for the same tile.
+    private final HashMap<String, Integer> pending =
+            new HashMap<String, Integer>();
+    // Bumped when the viewport moves significantly (see
+    // checkViewportGeneration) and on detach. Queued tasks from an
+    // older generation drop out without downloading.
+    private volatile int tileGeneration = 0;
+    private double genCenterLat = 22.3193;
+    private double genCenterLon = 114.1694;
+    private double genZoom = 16.0;
     // Tiles that failed to load, with failure time, so offline use does
     // not retry the same download on every redraw.
     private final HashMap<String, Long> failedTiles =
@@ -92,6 +105,12 @@ public class MapView extends View {
     private static final long TILE_RETRY_MS = 30000;
     private static final long TILE_MAX_AGE_MS = 14L * 24 * 3600 * 1000;
     private static final long TILE_CACHE_MAX_BYTES = 100L * 1024 * 1024;
+    // A real 256x256 OSM tile is far below this; anything bigger is
+    // not a tile (error page, captive portal, ...) and is rejected.
+    private static final int MAX_TILE_BYTES = 512 * 1024;
+    private static final String USER_AGENT =
+            "CompassMap/1.17 (+https://github.com/ktlunhk/CompassMap;"
+                    + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     private ExecutorService executor;
     private File tileDir;
@@ -114,6 +133,8 @@ public class MapView extends View {
     private Paint guideCasingPaint;
     private Paint crosshairPaint;
     private Paint guideLinePaint;
+    // Reused heading-cone path (reset each draw, no per-frame alloc).
+    private final Path conePath = new Path();
 
     private ScaleGestureDetector scaleDetector;
     private GestureDetector gestureDetector;
@@ -135,6 +156,7 @@ public class MapView extends View {
     }
 
     private void init(Context ctx) {
+        setContentDescription("Map");
         tileDir = new File(ctx.getCacheDir(), "tiles");
 
         int maxKb = (int) (Runtime.getRuntime().maxMemory() / 1024);
@@ -144,8 +166,7 @@ public class MapView extends View {
                 return value.getByteCount() / 1024;
             }
         };
-        executor = Executors.newFixedThreadPool(4);
-        executor.execute(new Runnable() {
+        ensureExecutor().execute(new Runnable() {
             public void run() {
                 pruneTileCache();
             }
@@ -279,6 +300,36 @@ public class MapView extends View {
         return v * getResources().getDisplayMetrics().density;
     }
 
+    // The executor is shut down on detach; recreate it on demand so a
+    // reattached view can load tiles again.
+    private synchronized ExecutorService ensureExecutor() {
+        if (executor == null || executor.isShutdown()) {
+            executor = Executors.newFixedThreadPool(4);
+        }
+        return executor;
+    }
+
+    // Bump the tile generation when the viewport has moved about a
+    // tile or zoomed about a level since the last bump, so queued
+    // downloads for the old viewport drop instead of competing with
+    // the tiles now on screen. Small follow-mode centre updates do
+    // not bump. The invalidate re-queues any still-visible tile whose
+    // queued task is about to drop as stale.
+    private void checkViewportGeneration() {
+        double tileDeg = 360.0 / Math.pow(2.0, Math.round(zoom));
+        double dLon = Math.abs(centerLon - genCenterLon);
+        if (dLon > 180.0) dLon = 360.0 - dLon;
+        if (Math.abs(zoom - genZoom) >= 1.0
+                || dLon >= tileDeg
+                || Math.abs(centerLat - genCenterLat) >= tileDeg) {
+            tileGeneration++;
+            genCenterLat = centerLat;
+            genCenterLon = centerLon;
+            genZoom = zoom;
+            invalidate();
+        }
+    }
+
     public void setMapListener(MapListener l) {
         listener = l;
     }
@@ -286,6 +337,7 @@ public class MapView extends View {
     public void setCenter(double lat, double lon) {
         centerLat = clampLat(lat);
         centerLon = wrapLon(lon);
+        checkViewportGeneration();
         invalidate();
     }
 
@@ -303,6 +355,7 @@ public class MapView extends View {
 
     public void setZoom(double z) {
         zoom = clampZoom(z);
+        checkViewportGeneration();
         invalidate();
     }
 
@@ -440,6 +493,7 @@ public class MapView extends View {
         double cy = wy - (sy - getHeight() / 2.0) / labelScale;
         centerLon = worldXToLon(cx, zoom);
         centerLat = worldYToLat(cy, zoom);
+        checkViewportGeneration();
         invalidate();
     }
 
@@ -534,9 +588,13 @@ public class MapView extends View {
 
         // Current location: accuracy circle, heading cone, blue dot.
         if (hasCurrent) {
+            // Alpha trace: blue dot 255 fresh / 110 stale (opaque
+            // paint), accuracy fill 36/18, ring 120/60, cone 70/35.
+            // Translucent paints are never restored to 255.
             bluePaint.setAlpha(locationStale ? 110 : 255);
             accuracyPaint.setAlpha(locationStale ? 18 : 36);
             accuracyRingPaint.setAlpha(locationStale ? 60 : 120);
+            conePaint.setAlpha(locationStale ? 35 : 70);
             latLonToScreen(curLat, curLon, tz, scale, cx, cy, pt);
             if (curAccuracy > 0) {
                 double metresPerPixel = 156543.03392
@@ -548,23 +606,25 @@ public class MapView extends View {
                 }
             }
             if (hasHeading) {
-                Path cone = new Path();
-                cone.moveTo(pt[0], pt[1]);
+                conePath.reset();
+                conePath.moveTo(pt[0], pt[1]);
                 double a1 = Math.toRadians(heading - 28);
                 double a2 = Math.toRadians(heading + 28);
                 float len = dp(34);
-                cone.lineTo(pt[0] + (float) (Math.sin(a1) * len),
+                conePath.lineTo(pt[0] + (float) (Math.sin(a1) * len),
                         pt[1] - (float) (Math.cos(a1) * len));
-                cone.lineTo(pt[0] + (float) (Math.sin(a2) * len),
+                conePath.lineTo(pt[0] + (float) (Math.sin(a2) * len),
                         pt[1] - (float) (Math.cos(a2) * len));
-                cone.close();
-                canvas.drawPath(cone, conePaint);
+                conePath.close();
+                canvas.drawPath(conePath, conePaint);
             }
             canvas.drawCircle(pt[0], pt[1] + dp(1.5f), dp(9), shadowPaint);
             canvas.drawCircle(pt[0], pt[1], dp(9), whitePaint);
             canvas.drawCircle(pt[0], pt[1], dp(6.5f), bluePaint);
             bluePaint.setAlpha(255);
             accuracyPaint.setAlpha(36);
+            accuracyRingPaint.setAlpha(120);
+            conePaint.setAlpha(70);
         }
 
         // Small centre crosshair.
@@ -613,17 +673,22 @@ public class MapView extends View {
                 return null; // recently failed: do not hammer the network
             }
         }
+        final int generation = tileGeneration;
         synchronized (pending) {
-            if (pending.contains(key)) return null;
-            pending.add(key);
-        }
-        if (executor == null || executor.isShutdown()) {
-            executor = Executors.newFixedThreadPool(4);
+            if (pending.containsKey(key)) return null;
+            pending.put(key, Integer.valueOf(generation));
         }
         try {
-            executor.execute(new Runnable() {
+            ensureExecutor().execute(new Runnable() {
                 public void run() {
                     try {
+                        if (generation != tileGeneration) {
+                            // Viewport moved on while queued: drop
+                            // without downloading. Redraw so the tile
+                            // re-queues if it is still on screen.
+                            postInvalidate();
+                            return;
+                        }
                         Bitmap loaded = loadTile(z, x, y);
                         if (loaded != null) {
                             synchronized (failedTiles) {
@@ -639,67 +704,204 @@ public class MapView extends View {
                         recordTileFailure(key);
                     } finally {
                         synchronized (pending) {
-                            pending.remove(key);
+                            // Only clear our own entry: a newer task
+                            // for the same tile may have replaced it.
+                            Integer current = pending.get(key);
+                            if (current != null
+                                    && current.intValue() == generation) {
+                                pending.remove(key);
+                            }
                         }
                     }
                 }
             });
         } catch (RuntimeException e) {
             synchronized (pending) {
-                pending.remove(key);
+                Integer current = pending.get(key);
+                if (current != null && current.intValue() == generation) {
+                    pending.remove(key);
+                }
             }
         }
         return null;
+    }
+
+    private static boolean isValidTile(Bitmap bmp) {
+        return bmp != null && bmp.getWidth() == 256 && bmp.getHeight() == 256;
+    }
+
+    private Bitmap decodeTileFile(File file) {
+        Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
+        return isValidTile(bmp) ? bmp : null;
+    }
+
+    // Sidecar "<tile>.png.meta": line 1 = ETag, line 2 = Last-Modified,
+    // either may be empty. Lets a refresh be a conditional request
+    // (304 = keep the cached file) instead of a full re-download.
+    private String[] readTileMeta(File metaFile) {
+        String[] meta = new String[]{null, null};
+        BufferedReader reader = null;
+        try {
+            reader = new BufferedReader(new FileReader(metaFile));
+            String etag = reader.readLine();
+            String lastModified = reader.readLine();
+            if (etag != null && etag.length() > 0) meta[0] = etag;
+            if (lastModified != null && lastModified.length() > 0) {
+                meta[1] = lastModified;
+            }
+        } catch (Exception e) {
+            // No / unreadable sidecar: unconditional request.
+        } finally {
+            if (reader != null) {
+                try {
+                    reader.close();
+                } catch (Exception e) {
+                    // Ignore.
+                }
+            }
+        }
+        return meta;
+    }
+
+    private void writeTileMeta(File metaFile, String etag,
+                               String lastModified) {
+        FileWriter writer = null;
+        try {
+            writer = new FileWriter(metaFile);
+            writer.write(etag == null ? "" : etag);
+            writer.write("\n");
+            writer.write(lastModified == null ? "" : lastModified);
+            writer.write("\n");
+        } catch (Exception e) {
+            // Validators are an optimisation only.
+        } finally {
+            if (writer != null) {
+                try {
+                    writer.close();
+                } catch (Exception e) {
+                    // Ignore.
+                }
+            }
+        }
     }
 
     private Bitmap loadTile(int z, int x, int y) throws Exception {
         if (!tileDir.exists()) tileDir.mkdirs();
         File file = new File(tileDir, z + "_" + x + "_" + y + ".png");
+        File metaFile = new File(tileDir, file.getName() + ".meta");
         boolean haveFile = file.exists() && file.length() > 0;
         if (haveFile) {
             long age = System.currentTimeMillis() - file.lastModified();
             if (age < TILE_MAX_AGE_MS) {
-                Bitmap bmp = BitmapFactory.decodeFile(file.getAbsolutePath());
+                Bitmap bmp = decodeTileFile(file);
                 if (bmp != null) return bmp;
-                file.delete(); // corrupt cache entry
+                file.delete(); // corrupt / wrong-size cache entry
+                metaFile.delete();
                 haveFile = false;
             }
         }
-        byte[] bytes = downloadTile(z, x, y);
-        if (bytes != null) {
-            Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
-            if (bmp != null) {
+        // Stale or missing: (re)download, conditionally when we hold
+        // validators for the cached copy.
+        String[] meta = haveFile ? readTileMeta(metaFile)
+                : new String[]{null, null};
+        TileDownload download;
+        try {
+            download = downloadTile(z, x, y, meta[0], meta[1]);
+        } catch (Exception e) {
+            // Refresh threw (offline, DNS, timeout): a stale tile
+            // beats a blank square.
+            if (haveFile) {
+                Bitmap stale = decodeTileFile(file);
+                if (stale != null) return stale;
+            }
+            throw e;
+        }
+        if (download.notModified && haveFile) {
+            // 304: cached copy is current; restart its freshness clock.
+            file.setLastModified(System.currentTimeMillis());
+            Bitmap bmp = decodeTileFile(file);
+            if (bmp != null) return bmp;
+            file.delete();
+            metaFile.delete();
+            return null;
+        }
+        if (download.bytes != null) {
+            Bitmap bmp = BitmapFactory.decodeByteArray(
+                    download.bytes, 0, download.bytes.length);
+            if (isValidTile(bmp)) {
                 FileOutputStream fos = new FileOutputStream(file);
-                fos.write(bytes);
-                fos.close();
+                try {
+                    fos.write(download.bytes);
+                } finally {
+                    fos.close();
+                }
+                writeTileMeta(metaFile, download.etag,
+                        download.lastModified);
                 return bmp;
             }
+            // Undecodable or not 256x256: treat as failure, do not
+            // cache it, fall through to the stale copy if any.
         }
         if (haveFile) {
-            // Refresh failed (offline): a stale tile beats a blank square.
-            return BitmapFactory.decodeFile(file.getAbsolutePath());
+            // Refresh failed (offline / HTTP error / bad body).
+            return decodeTileFile(file);
         }
         return null;
     }
 
-    private byte[] downloadTile(int z, int x, int y) throws Exception {
+    private static class TileDownload {
+        byte[] bytes;
+        String etag;
+        String lastModified;
+        boolean notModified;
+    }
+
+    private TileDownload downloadTile(int z, int x, int y,
+                                      String etag, String lastModified)
+            throws Exception {
+        TileDownload result = new TileDownload();
         URL url = new URL("https://tile.openstreetmap.org/" + z + "/" + x + "/" + y + ".png");
         HttpURLConnection conn = (HttpURLConnection) url.openConnection();
         conn.setConnectTimeout(8000);
         conn.setReadTimeout(10000);
-        conn.setRequestProperty("User-Agent", "CompassMap/1.16 (Android)");
+        conn.setRequestProperty("User-Agent", USER_AGENT);
+        if (etag != null) conn.setRequestProperty("If-None-Match", etag);
+        if (lastModified != null) {
+            conn.setRequestProperty("If-Modified-Since", lastModified);
+        }
+        InputStream in = null;
         try {
-            if (conn.getResponseCode() != 200) return null;
-            InputStream in = conn.getInputStream();
+            int code = conn.getResponseCode();
+            if (code == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                result.notModified = true;
+                return result;
+            }
+            if (code != 200) return result;
+            if (conn.getContentLength() > MAX_TILE_BYTES) return result;
+            result.etag = conn.getHeaderField("ETag");
+            result.lastModified = conn.getHeaderField("Last-Modified");
+            in = conn.getInputStream();
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
             byte[] buf = new byte[8192];
             int n;
             while ((n = in.read(buf)) != -1) {
+                if (baos.size() + n > MAX_TILE_BYTES) {
+                    // Oversized body is not a tile: fail, cache nothing.
+                    result.bytes = null;
+                    return result;
+                }
                 baos.write(buf, 0, n);
             }
-            in.close();
-            return baos.toByteArray();
+            result.bytes = baos.toByteArray();
+            return result;
         } finally {
+            if (in != null) {
+                try {
+                    in.close();
+                } catch (Exception e) {
+                    // Ignore.
+                }
+            }
             conn.disconnect();
         }
     }
@@ -724,7 +926,14 @@ public class MapView extends View {
             long target = TILE_CACHE_MAX_BYTES * 4 / 5;
             for (int i = 0; i < files.length && total > target; i++) {
                 long len = files[i].length();
-                if (files[i].delete()) total -= len;
+                if (files[i].delete()) {
+                    total -= len;
+                    // Drop the validator sidecar with its tile.
+                    if (files[i].getName().endsWith(".png")) {
+                        new File(tileDir,
+                                files[i].getName() + ".meta").delete();
+                    }
+                }
             }
         } catch (Exception e) {
             // Cache housekeeping must never break the map.
@@ -759,78 +968,29 @@ public class MapView extends View {
         return true;
     }
 
-    // Download a small tile set around a point for offline use:
-    // zooms 15/16 radius 1 tile, zoom 17 radius 2 tiles (43 max).
-    // Runs sequentially on the tile executor; callback on the UI thread.
-    public void cacheArea(final double lat, final double lon,
-                          final CacheCallback callback) {
-        final ArrayList<int[]> tiles = new ArrayList<int[]>();
-        int[] zooms = new int[]{15, 16, 17};
-        int[] radii = new int[]{1, 1, 2};
-        for (int i = 0; i < zooms.length; i++) {
-            int z = zooms[i];
-            int side = 1 << z;
-            int cx = (int) Math.floor(lonToWorldX(lon, z) / 256.0);
-            int cy = (int) Math.floor(latToWorldY(lat, z) / 256.0);
-            for (int dx = -radii[i]; dx <= radii[i]; dx++) {
-                for (int dy = -radii[i]; dy <= radii[i]; dy++) {
-                    int ty = cy + dy;
-                    if (ty < 0 || ty >= side) continue;
-                    int tx = ((cx + dx) % side + side) % side;
-                    tiles.add(new int[]{z, tx, ty});
-                }
-            }
-        }
-        if (executor == null || executor.isShutdown()) {
-            executor = Executors.newFixedThreadPool(4);
-        }
-        try {
-            executor.execute(new Runnable() {
-                public void run() {
-                    int done = 0;
-                    int failed = 0;
-                    for (int i = 0; i < tiles.size(); i++) {
-                        int[] t = tiles.get(i);
-                        String key = t[0] + "/" + t[1] + "/" + t[2];
-                        try {
-                            Bitmap bmp = loadTile(t[0], t[1], t[2]);
-                            if (bmp != null) {
-                                synchronized (failedTiles) {
-                                    failedTiles.remove(key);
-                                }
-                                tileCache.put(key, bmp);
-                                done++;
-                            } else {
-                                recordTileFailure(key);
-                                failed++;
-                            }
-                        } catch (Exception e) {
-                            recordTileFailure(key);
-                            failed++;
-                        }
-                    }
-                    final int doneCount = done;
-                    final int failedCount = failed;
-                    final int total = tiles.size();
-                    postInvalidate();
-                    if (callback != null) {
-                        post(new Runnable() {
-                            public void run() {
-                                callback.onCacheDone(doneCount, total,
-                                        failedCount);
-                            }
-                        });
-                    }
-                }
-            });
-        } catch (RuntimeException e) {
-            if (callback != null) callback.onCacheDone(0, tiles.size(), tiles.size());
-        }
+    protected void onAttachedToWindow() {
+        super.onAttachedToWindow();
+        ensureExecutor();
+        invalidate();
     }
 
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        if (executor != null) executor.shutdownNow();
+        // shutdownNow drops queued tasks, whose finally blocks then
+        // never run to clear pending. Clear pending here and bump the
+        // generation so any still-running task cannot clear a pending
+        // entry queued after a later reattach. ensureExecutor()
+        // recreates the pool on reattach / next tile request.
+        tileGeneration++;
+        synchronized (pending) {
+            pending.clear();
+        }
+        synchronized (this) {
+            if (executor != null) {
+                executor.shutdownNow();
+                executor = null;
+            }
+        }
     }
 
     // ---------- Touch: drag to pan, pinch / double-tap to zoom ----------
@@ -848,10 +1008,24 @@ public class MapView extends View {
             dragging = true;
             dragNotified = false;
             if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(true);
-        } else if (action == MotionEvent.ACTION_POINTER_DOWN
-                || action == MotionEvent.ACTION_POINTER_UP) {
-            // Finger count changed: reset drag anchor so the map does not jump.
+        } else if (action == MotionEvent.ACTION_POINTER_DOWN) {
+            // Pinch starting: stop one-finger panning.
             dragging = false;
+        } else if (action == MotionEvent.ACTION_POINTER_UP) {
+            // Pinch ending. If one finger remains, resume panning
+            // from that finger instead of staying dead until every
+            // finger lifts. Pointer count here still includes the
+            // finger being lifted.
+            if (event.getPointerCount() == 2) {
+                int remaining = event.getActionIndex() == 0 ? 1 : 0;
+                lastX = event.getX(remaining);
+                lastY = event.getY(remaining);
+                downX = lastX;
+                downY = lastY;
+                dragging = true;
+            } else {
+                dragging = false;
+            }
         } else if (action == MotionEvent.ACTION_MOVE) {
             if (dragging && event.getPointerCount() == 1
                     && !scaleDetector.isInProgress()) {
@@ -877,6 +1051,9 @@ public class MapView extends View {
         } else if (action == MotionEvent.ACTION_UP
                 || action == MotionEvent.ACTION_CANCEL) {
             dragging = false;
+            // Pan/zoom finished: drop queued tiles for the old
+            // viewport if it moved significantly.
+            checkViewportGeneration();
         }
         return true;
     }

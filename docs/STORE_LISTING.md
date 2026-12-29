@@ -1,10 +1,14 @@
 # Google Play store listing — Compass Map
 
+(Texts for v1.17, versionCode 18. "Cache this area" / offline area
+download was removed in v1.17 for the OpenStreetMap tile policy, so
+the listing makes no offline-download claim.)
+
 ## App name (max 30 characters)
 Compass Map: GPS & Spots
 
 ## Short description (max 80 characters)
-Compass, GPS blue dot and offline-cached map. Save spots, find your way back.
+Compass, GPS blue dot and map. Save spots, find your way back.
 
 ## Full description (max 4000 characters)
 Compass Map is a simple, fast compass and GPS map that shows exactly
@@ -23,8 +27,8 @@ where you are and helps you find your way back to places you saved.
   jump straight to a place, or save it as a spot
 • Share your location or any saved spot through any app
 • Export and import your spots as a file for backup or a new phone
-• Map tiles are cached on the phone, and "Cache this area" saves a
-  small area around a spot for offline use
+• Screen stays on while guiding you back to a spot; About screen
+  shows the version, map attribution and privacy information
 • No account, no ads, no tracking. Your location and spots stay on
   your device.
 
@@ -34,24 +38,26 @@ Map data © OpenStreetMap contributors.
 Maps & Navigation (or Tools)
 
 ## Tags / keywords
-compass, GPS, map, offline map, saved places, hiking, navigation
+compass, GPS, map, saved places, hiking, navigation, true north
 
 ## Contact email
 ktlunhk@gmail.com
 
 ## Privacy policy URL
 https://ktlunhk.github.io/CompassMap/privacy.html
-(committed 2026-12-26 as docs/privacy.html; goes live once GitHub
-Pages is enabled for main /docs — required because the app uses
-location)
+(committed 2026-12-26 as docs/privacy.html but NOT live yet:
+GitHub Pages is not enabled for main /docs, so this URL still
+returns 404 — enable Pages and check it loads before submitting;
+required because the app uses location)
 
 ## Graphics
 - App icon 512×512: DONE — docs/play-icon-512.png (generated from the
   original launcher icon; note it is upscaled from 192px, so check it
   looks sharp enough, or supply a larger original)
-- Feature graphic 1024×500: DONE — docs/feature-graphic-1024x500.png in the v1.16 zip (docs/play-feature-graphic-1024x500.png in the listing pack)
-  (prepared 2026-12-21 from the original icon; awaiting your approval
-  of the look)
+- Feature graphic 1024×500: DONE — docs/play-feature-graphic-1024x500.png
+  (canonical name; binary, zip-only until uploaded to the repo via
+  GitHub's website; prepared 2026-12-21 from the original icon;
+  awaiting your approval of the look)
 - Phone screenshots: STILL NEEDED — take 4 on your phone (Play
   minimum is 2, up to 8; 4+ at 1080px+ unlocks promotional
   placements): map + compass, Guide me there, Spots list, big Aa labels
