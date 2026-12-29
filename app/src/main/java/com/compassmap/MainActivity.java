@@ -119,6 +119,15 @@ public class MainActivity extends Activity implements
     private float compassStartY = 0;
     private boolean compassMoved = false;
     private long compassLastTap = 0;
+    // Latest system-bar insets. The root is edge-to-edge, so its
+    // full size includes area behind the status/navigation bars;
+    // compass bounds must use the visible area inside these insets
+    // or the dial can be dragged partly off the visible screen
+    // (v1.19 fix for the bottom-boundary cut-off).
+    private int barInsetLeft = 0;
+    private int barInsetTop = 0;
+    private int barInsetRight = 0;
+    private int barInsetBottom = 0;
 
     // UI palette (v1.2 polish).
     private static final int COLOR_INK = Color.rgb(23, 32, 42);
@@ -656,6 +665,10 @@ public class MainActivity extends Activity implements
                             right = insets.getSystemWindowInsetRight();
                             bottom = insets.getSystemWindowInsetBottom();
                         }
+                        barInsetLeft = left;
+                        barInsetTop = top;
+                        barInsetRight = right;
+                        barInsetBottom = bottom;
                         int newTop = dp(12) + top;
                         int newBottom = dp(12) + bottom;
                         int newLeft = dp(12) + left;
@@ -1057,19 +1070,22 @@ public class MainActivity extends Activity implements
                         compassMoved = true;
                     }
                     if (compassMoved && rootView != null) {
-                        float maxX = rootView.getWidth() - compassView.getWidth();
-                        float maxY = rootView.getHeight() - compassView.getHeight();
                         // Drag lift scales the dial to 1.05 about its
-                        // centre; keep even the scaled dial fully on
-                        // screen, never half off an edge.
+                        // centre; keep even the scaled dial fully
+                        // inside the visible bounds (inside the
+                        // system bars), never half off an edge.
                         float insetX = compassView.getWidth() * 0.025f;
                         float insetY = compassView.getHeight() * 0.025f;
                         float newX = compassStartX + dx;
                         float newY = compassStartY + dy;
-                        if (newX < insetX) newX = insetX;
-                        if (newX > maxX - insetX) newX = maxX - insetX;
-                        if (newY < insetY) newY = insetY;
-                        if (newY > maxY - insetY) newY = maxY - insetY;
+                        float minX = compassMinX() + insetX;
+                        float maxX = compassMaxX() - insetX;
+                        float minY = compassMinY() + insetY;
+                        float maxY = compassMaxY() - insetY;
+                        if (newX < minX) newX = minX;
+                        if (newX > maxX) newX = maxX;
+                        if (newY < minY) newY = minY;
+                        if (newY > maxY) newY = maxY;
                         compassView.setX(newX);
                         compassView.setY(newY);
                     }
@@ -1108,17 +1124,40 @@ public class MainActivity extends Activity implements
         compassView.bringToFront();
     }
 
-    // Keep the whole dial on screen (rotation, restore, insets).
+    // Visible bounds for the compass: root size minus system-bar
+    // insets. Overlap over the cards is fine; cut off by a screen
+    // edge or hidden behind a system bar is not.
+    private float compassMinX() {
+        return barInsetLeft;
+    }
+
+    private float compassMinY() {
+        return barInsetTop;
+    }
+
+    private float compassMaxX() {
+        return rootView.getWidth() - barInsetRight
+                - compassView.getWidth();
+    }
+
+    private float compassMaxY() {
+        return rootView.getHeight() - barInsetBottom
+                - compassView.getHeight();
+    }
+
+    // Keep the whole dial visible (rotation, restore, insets).
     private void clampCompassOnScreen() {
         if (rootView == null || compassView == null) return;
-        float maxX = rootView.getWidth() - compassView.getWidth();
-        float maxY = rootView.getHeight() - compassView.getHeight();
-        if (maxX < 0 || maxY < 0) return;
+        float minX = compassMinX();
+        float minY = compassMinY();
+        float maxX = compassMaxX();
+        float maxY = compassMaxY();
+        if (maxX < minX || maxY < minY) return;
         float x = compassView.getX();
         float y = compassView.getY();
-        if (x < 0) x = 0;
+        if (x < minX) x = minX;
         if (x > maxX) x = maxX;
-        if (y < 0) y = 0;
+        if (y < minY) y = minY;
         if (y > maxY) y = maxY;
         if (x != compassView.getX()) compassView.setX(x);
         if (y != compassView.getY()) compassView.setY(y);
@@ -1127,11 +1166,12 @@ public class MainActivity extends Activity implements
     // Returns the x the compass will end at (after any edge snap).
     private float snapCompassToEdge() {
         if (rootView == null) return compassView.getX();
-        float maxX = rootView.getWidth() - compassView.getWidth();
+        float minX = compassMinX();
+        float maxX = compassMaxX();
         float x = compassView.getX();
         float target = -1;
-        if (x < dp(40)) {
-            target = dp(12);
+        if (x < minX + dp(40)) {
+            target = minX + dp(12);
         } else if (x > maxX - dp(40)) {
             target = maxX - dp(12);
         }
@@ -1144,14 +1184,22 @@ public class MainActivity extends Activity implements
 
     private void saveCompassPosition(float x, float y) {
         if (rootView == null) return;
-        float maxX = rootView.getWidth() - compassView.getWidth();
-        float maxY = rootView.getHeight() - compassView.getHeight();
-        if (maxX <= 0 || maxY <= 0) return;
+        float minX = compassMinX();
+        float minY = compassMinY();
+        float rangeX = compassMaxX() - minX;
+        float rangeY = compassMaxY() - minY;
+        if (rangeX <= 0 || rangeY <= 0) return;
+        float fx = (x - minX) / rangeX;
+        float fy = (y - minY) / rangeY;
+        if (fx < 0) fx = 0;
+        if (fx > 1) fx = 1;
+        if (fy < 0) fy = 0;
+        if (fy > 1) fy = 1;
         SharedPreferences prefs =
                 getSharedPreferences("compassmap_ui", Context.MODE_PRIVATE);
         prefs.edit()
-                .putFloat("compass_x_frac", x / maxX)
-                .putFloat("compass_y_frac", y / maxY)
+                .putFloat("compass_x_frac", fx)
+                .putFloat("compass_y_frac", fy)
                 .apply();
     }
 
@@ -1164,13 +1212,18 @@ public class MainActivity extends Activity implements
                 float fx = prefs.getFloat("compass_x_frac", -1f);
                 float fy = prefs.getFloat("compass_y_frac", -1f);
                 if (fx < 0 || fy < 0) return;
-                float maxX = rootView.getWidth() - compassView.getWidth();
-                float maxY = rootView.getHeight() - compassView.getHeight();
-                if (maxX <= 0 || maxY <= 0) return;
+                float minX = compassMinX();
+                float minY = compassMinY();
+                float rangeX = compassMaxX() - minX;
+                float rangeY = compassMaxY() - minY;
+                if (rangeX <= 0 || rangeY <= 0) return;
+                // Fractions saved by v1.18 could point beyond the
+                // visible boundary; clamping here (and in
+                // clampCompassOnScreen) pulls them back in.
                 if (fx > 1f) fx = 1f;
                 if (fy > 1f) fy = 1f;
-                compassView.setX(fx * maxX);
-                compassView.setY(fy * maxY);
+                compassView.setX(minX + fx * rangeX);
+                compassView.setY(minY + fy * rangeY);
                 clampCompassOnScreen();
                 bringCompassToFront();
             }
@@ -1179,13 +1232,12 @@ public class MainActivity extends Activity implements
 
     private void resetCompassPosition() {
         if (rootView == null) return;
-        float targetX = rootView.getWidth() - compassView.getWidth() - dp(12);
-        float targetY = rootView.getHeight() / 2f - dp(107)
-                - compassView.getHeight() / 2f;
-        if (targetX < 0) targetX = 0;
-        if (targetY < 0) targetY = 0;
-        float resetMaxY = rootView.getHeight() - compassView.getHeight();
-        if (targetY > resetMaxY) targetY = resetMaxY;
+        float targetX = compassMaxX() - dp(12);
+        float targetY = (compassMinY() + compassMaxY()) / 2f
+                - dp(107);
+        if (targetX < compassMinX()) targetX = compassMinX();
+        if (targetY < compassMinY()) targetY = compassMinY();
+        if (targetY > compassMaxY()) targetY = compassMaxY();
         bringCompassToFront();
         compassView.animate().x(targetX).y(targetY).setDuration(220).start();
         SharedPreferences prefs =
@@ -1251,7 +1303,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.18"));
+                "Compass Map", "Version 1.19"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -1294,7 +1346,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.18");
+                                    "Compass Map 1.19");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
