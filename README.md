@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.19, versionCode 20): **no signed AAB exists yet** and
+Play status (v1.20, versionCode 21): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,11 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.20 map boundary fix**: the map is inset inside the
+  status/navigation bars, so tiles and labels no longer draw
+  behind the system icons; the bars sit on a clean solid colour.
+  Floating cards and the compass keep their positions inside the
+  visible area. versionCode 21.
 - **v1.19 compass boundary fix**: compass drag/restore/reset
   bounds now use the visible area inside the system bars, so the
   dial can no longer be dragged partly below the lower boundary

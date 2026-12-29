@@ -19,8 +19,8 @@ android {
         minSdk 21
         // Google Play requires new apps to target API 36 (Android 16).
         targetSdk 36
-        versionCode 20
-        versionName '1.19'
+        versionCode 21
+        versionName '1.20'
     }
 
     signingConfigs {

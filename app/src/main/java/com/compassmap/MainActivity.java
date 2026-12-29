@@ -224,6 +224,10 @@ public class MainActivity extends Activity implements
 
         final FrameLayout root = new FrameLayout(this);
         rootView = root;
+        // Clean solid colour behind the status/navigation bars: the
+        // map itself is inset inside the bars (v1.20), so no tiles or
+        // labels draw under the system icons.
+        root.setBackgroundColor(Color.rgb(248, 250, 252));
 
         mapView = new MapView(this);
         mapView.setMapListener(this);
@@ -264,9 +268,18 @@ public class MainActivity extends Activity implements
                 return false; // MapView still handles the gesture
             }
         });
-        root.addView(mapView, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT,
-                FrameLayout.LayoutParams.MATCH_PARENT));
+        // Map fills the visible area only: margins equal to the
+        // system-bar insets are applied in the insets listener, so
+        // tiles never draw behind the status/navigation bars.
+        // All MapView geometry (projection, pan/pinch focal point,
+        // long-press, pins, attribution) uses its own width/height
+        // and local touch coordinates, so it stays correct at the
+        // inset size.
+        final FrameLayout.LayoutParams mapParams =
+                new FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT);
+        root.addView(mapView, mapParams);
 
         // Top info card: floating, rounded, with a GPS status pill.
         LinearLayout topPanel = new LinearLayout(this);
@@ -640,10 +653,10 @@ public class MainActivity extends Activity implements
         });
 
         setContentView(root);
-        // Edge to edge (enforced from targetSdk 35): the map fills the
-        // screen, but the top card, zoom card and bottom bar get extra
-        // margins equal to the status / navigation bar insets so they
-        // are never hidden under the system bars.
+        // Edge to edge (enforced from targetSdk 35): the window spans
+        // the full screen, but the map is inset by the system-bar
+        // insets so it stays inside the visible boundary, and the
+        // floating cards keep their usual 12dp gap inside that area.
         root.setOnApplyWindowInsetsListener(
                 new View.OnApplyWindowInsetsListener() {
                     public WindowInsets onApplyWindowInsets(View v,
@@ -674,12 +687,17 @@ public class MainActivity extends Activity implements
                         int newLeft = dp(12) + left;
                         int newRight = dp(12) + right;
                         int newUndoBottom = dp(84) + bottom;
-                        if (topParams.topMargin != newTop
+                        if (mapParams.leftMargin != left
+                                || mapParams.topMargin != top
+                                || mapParams.rightMargin != right
+                                || mapParams.bottomMargin != bottom
+                                || topParams.topMargin != newTop
                                 || topParams.leftMargin != newLeft
                                 || topParams.rightMargin != newRight
                                 || bottomParams.bottomMargin != newBottom
                                 || undoParams.bottomMargin != newUndoBottom
                                 || zoomParams.rightMargin != newRight) {
+                            mapParams.setMargins(left, top, right, bottom);
                             topParams.setMargins(newLeft, newTop,
                                     newRight, 0);
                             zoomParams.rightMargin = newRight;
@@ -1303,7 +1321,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.19"));
+                "Compass Map", "Version 1.20"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -1346,7 +1364,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.19");
+                                    "Compass Map 1.20");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",

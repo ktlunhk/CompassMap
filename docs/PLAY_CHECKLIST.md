@@ -1,6 +1,6 @@
 # Google Play publishing checklist — Compass Map
 
-Project state after v1.19 (versionCode 20; v1.17 runs on the
+Project state after v1.20 (versionCode 21; v1.17 runs on the
 Samsung A37, confirmed 2026-12-21): targets API 36 (Android 16),
 original PNG icon, privacy policy / listing texts / declarations
 drafted in docs/. **No signed AAB exists yet** and `bundleRelease`
@@ -39,7 +39,7 @@ uploads with your own upload key.
 
 ## 3. Build the AAB (automatic)
 - [ ] One-time: the workflow file `.github/workflows/build-aab.yml`
-      is in the v1.19 zip but could not be committed by Muse (the
+      is in the v1.20 zip but could not be committed by Muse (the
       GitHub App lacks workflow permission). Add it once via
       GitHub's website (Add file > Create new file, paste the
       contents) or ask Muse to upload it in the browser. Same
