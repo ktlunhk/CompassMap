@@ -538,7 +538,10 @@ public class MainActivity extends Activity implements
         compassBg.setShape(GradientDrawable.OVAL);
         compassBg.setColor(COLOR_CARD);
         compassView.setBackground(compassBg);
-        compassView.setElevation(dp(6));
+        // Highest elevation of any overlay (top card 8, zoom 6,
+        // bottom bar 10, undo pill 12): the compass must render
+        // fully on top wherever it is dragged (v1.18).
+        compassView.setElevation(dp(24));
         compassView.setContentDescription("Compass. Drag to move, "
                 + "double-tap to reset position.");
         FrameLayout.LayoutParams compassParams =
@@ -616,6 +619,17 @@ public class MainActivity extends Activity implements
         undoParams.setMargins(dp(12), 0, dp(12), dp(84));
         root.addView(undoBar, undoParams);
 
+        // Compass added before bottom bar / undo pill: restack so
+        // it is the topmost child as well as the highest elevation.
+        bringCompassToFront();
+        root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            public void onLayoutChange(View v, int left, int top,
+                    int right, int bottom, int oldLeft, int oldTop,
+                    int oldRight, int oldBottom) {
+                clampCompassOnScreen();
+            }
+        });
+
         setContentView(root);
         // Edge to edge (enforced from targetSdk 35): the map fills the
         // screen, but the top card, zoom card and bottom bar get extra
@@ -662,6 +676,8 @@ public class MainActivity extends Activity implements
                                     newRight, newUndoBottom);
                             root.requestLayout();
                         }
+                        bringCompassToFront();
+                        clampCompassOnScreen();
                         return WindowInsets.CONSUMED;
                     }
                 });
@@ -1030,7 +1046,7 @@ public class MainActivity extends Activity implements
                     compassStartY = compassView.getY();
                     compassMoved = false;
                     compassView.bringToFront();
-                    compassView.setElevation(dp(14));
+                    compassView.setElevation(dp(28));
                     compassView.setScaleX(1.05f);
                     compassView.setScaleY(1.05f);
                     return true;
@@ -1043,21 +1059,27 @@ public class MainActivity extends Activity implements
                     if (compassMoved && rootView != null) {
                         float maxX = rootView.getWidth() - compassView.getWidth();
                         float maxY = rootView.getHeight() - compassView.getHeight();
+                        // Drag lift scales the dial to 1.05 about its
+                        // centre; keep even the scaled dial fully on
+                        // screen, never half off an edge.
+                        float insetX = compassView.getWidth() * 0.025f;
+                        float insetY = compassView.getHeight() * 0.025f;
                         float newX = compassStartX + dx;
                         float newY = compassStartY + dy;
-                        if (newX < 0) newX = 0;
-                        if (newX > maxX) newX = maxX;
-                        if (newY < 0) newY = 0;
-                        if (newY > maxY) newY = maxY;
+                        if (newX < insetX) newX = insetX;
+                        if (newX > maxX - insetX) newX = maxX - insetX;
+                        if (newY < insetY) newY = insetY;
+                        if (newY > maxY - insetY) newY = maxY - insetY;
                         compassView.setX(newX);
                         compassView.setY(newY);
                     }
                     return true;
                 } else if (action == MotionEvent.ACTION_UP
                         || action == MotionEvent.ACTION_CANCEL) {
-                    compassView.setElevation(dp(6));
                     compassView.setScaleX(1.0f);
                     compassView.setScaleY(1.0f);
+                    bringCompassToFront();
+                    clampCompassOnScreen();
                     if (compassMoved) {
                         float finalX = snapCompassToEdge();
                         saveCompassPosition(finalX, compassView.getY());
@@ -1075,6 +1097,31 @@ public class MainActivity extends Activity implements
                 return false;
             }
         });
+    }
+
+    // The compass is always the topmost overlay: highest elevation
+    // plus last in the root's child order, re-asserted whenever
+    // another overlay is shown or layout/insets change (v1.18).
+    private void bringCompassToFront() {
+        if (compassView == null) return;
+        compassView.setElevation(dp(24));
+        compassView.bringToFront();
+    }
+
+    // Keep the whole dial on screen (rotation, restore, insets).
+    private void clampCompassOnScreen() {
+        if (rootView == null || compassView == null) return;
+        float maxX = rootView.getWidth() - compassView.getWidth();
+        float maxY = rootView.getHeight() - compassView.getHeight();
+        if (maxX < 0 || maxY < 0) return;
+        float x = compassView.getX();
+        float y = compassView.getY();
+        if (x < 0) x = 0;
+        if (x > maxX) x = maxX;
+        if (y < 0) y = 0;
+        if (y > maxY) y = maxY;
+        if (x != compassView.getX()) compassView.setX(x);
+        if (y != compassView.getY()) compassView.setY(y);
     }
 
     // Returns the x the compass will end at (after any edge snap).
@@ -1120,8 +1167,12 @@ public class MainActivity extends Activity implements
                 float maxX = rootView.getWidth() - compassView.getWidth();
                 float maxY = rootView.getHeight() - compassView.getHeight();
                 if (maxX <= 0 || maxY <= 0) return;
+                if (fx > 1f) fx = 1f;
+                if (fy > 1f) fy = 1f;
                 compassView.setX(fx * maxX);
                 compassView.setY(fy * maxY);
+                clampCompassOnScreen();
+                bringCompassToFront();
             }
         });
     }
@@ -1131,6 +1182,11 @@ public class MainActivity extends Activity implements
         float targetX = rootView.getWidth() - compassView.getWidth() - dp(12);
         float targetY = rootView.getHeight() / 2f - dp(107)
                 - compassView.getHeight() / 2f;
+        if (targetX < 0) targetX = 0;
+        if (targetY < 0) targetY = 0;
+        float resetMaxY = rootView.getHeight() - compassView.getHeight();
+        if (targetY > resetMaxY) targetY = resetMaxY;
+        bringCompassToFront();
         compassView.animate().x(targetX).y(targetY).setDuration(220).start();
         SharedPreferences prefs =
                 getSharedPreferences("compassmap_ui", Context.MODE_PRIVATE);
@@ -1195,7 +1251,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.17"));
+                "Compass Map", "Version 1.18"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -1238,7 +1294,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.17");
+                                    "Compass Map 1.18");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -2241,6 +2297,7 @@ public class MainActivity extends Activity implements
         undoText.setText(text);
         undoBar.setVisibility(View.VISIBLE);
         undoBar.bringToFront();
+        bringCompassToFront();
         undoHandler.removeCallbacks(undoHideRunnable);
         undoHandler.postDelayed(undoHideRunnable, 5000);
     }
@@ -2327,6 +2384,7 @@ public class MainActivity extends Activity implements
             guideSpot = -1;
             lastGuideText = null;
             if (guideBar != null) guideBar.setVisibility(View.GONE);
+            bringCompassToFront();
             guideText.setVisibility(View.GONE);
             applyKeepScreenOn();
             compassView.setGuideBearing(0, false);
@@ -2336,6 +2394,7 @@ public class MainActivity extends Activity implements
         Spot s = spots.get(guideSpot);
         mapView.setGuideTarget(s.lat, s.lon, true);
         if (guideBar != null) guideBar.setVisibility(View.VISIBLE);
+        bringCompassToFront();
         guideText.setVisibility(View.VISIBLE);
         applyKeepScreenOn();
         if (!hasLocation) {

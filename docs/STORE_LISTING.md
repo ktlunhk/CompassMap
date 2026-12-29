@@ -1,6 +1,6 @@
 # Google Play store listing — Compass Map
 
-(Texts for v1.17, versionCode 18. "Cache this area" / offline area
+(Texts for v1.18, versionCode 19. "Cache this area" / offline area
 download was removed in v1.17 for the OpenStreetMap tile policy, so
 the listing makes no offline-download claim.)
 

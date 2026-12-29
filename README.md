@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.17, versionCode 18): **no signed AAB exists yet** and
+Play status (v1.18, versionCode 19): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,11 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.18 compass on top**: the draggable compass now always
+  renders fully above the top card, bottom bar, zoom card, guide
+  bar and undo pill wherever it is dragged (highest elevation,
+  restacked on layout/insets/overlay changes), and drag/restore/
+  rotation clamp keeps the whole dial on screen. versionCode 19.
 - **v1.17 review round**: screen stays on while "Guide me there" is
   guiding; new About screen (version, map attribution, privacy);
   battery, compass and tile-queue improvements; accessibility pass
