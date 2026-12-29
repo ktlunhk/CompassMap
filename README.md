@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.20, versionCode 21): **no signed AAB exists yet** and
+Play status (v1.21, versionCode 22): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,18 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.21 similar-UI fixes**: landscape layout (top card narrows
+  so the zoom/Aa card is never covered, detail line hides, map
+  centre offsets into the visible gap so the blue dot is not
+  under the top card while following/guiding; portrait centre
+  unchanged), dialogs re-layout and re-clamp on rotation and
+  drag inside the visible area, display-cutout insets, keyboard
+  mode set before dialog show with the scroll cap based on the
+  visible height, chip row wraps instead of clipping the status
+  pill, attribution pill clears the bottom bar and lifts above
+  the undo pill, pin labels flip at the right edge, coordinates
+  get a 48dp tap target, crash screen uses light bar icons on
+  its dark background. versionCode 22.
 - **v1.20 map boundary fix**: the map is inset inside the
   status/navigation bars, so tiles and labels no longer draw
   behind the system icons; the bars sit on a clean solid colour.

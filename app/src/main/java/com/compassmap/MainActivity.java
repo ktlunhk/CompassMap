@@ -4,10 +4,13 @@ import android.Manifest;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.Context;
+import android.content.DialogInterface;
+import android.content.res.Configuration;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
@@ -111,6 +114,25 @@ public class MainActivity extends Activity implements
     private Button recenterButton;
     private Button labelsButton;
     private FrameLayout rootView;
+    // Overlay views/params kept for landscape re-layout (v1.21):
+    // top card narrows, zoom card re-centres in the gap, chips may
+    // wrap, and the map centre offsets into the visible gap.
+    private LinearLayout topPanel;
+    private LinearLayout bottomBar;
+    private LinearLayout zoomCard;
+    private LinearLayout chipRow;
+    private LinearLayout chipRow2;
+    private FrameLayout.LayoutParams topParams;
+    private FrameLayout.LayoutParams zoomParams;
+    private boolean chipsWrapped = false;
+    private boolean layingOutOverlays = false;
+    // Open dialogs, so rotation can re-apply width and re-clamp
+    // position instead of leaving a landscape-width window clipped
+    // in portrait (v1.21). Parallel lists: dialog + its content.
+    private final ArrayList<Dialog> openDialogs =
+            new ArrayList<Dialog>();
+    private final ArrayList<View> openDialogContents =
+            new ArrayList<View>();
 
     // Compass drag state.
     private float compassDragRawX = 0;
@@ -282,7 +304,7 @@ public class MainActivity extends Activity implements
         root.addView(mapView, mapParams);
 
         // Top info card: floating, rounded, with a GPS status pill.
-        LinearLayout topPanel = new LinearLayout(this);
+        topPanel = new LinearLayout(this);
         topPanel.setOrientation(LinearLayout.VERTICAL);
         topPanel.setBackground(roundedBg(COLOR_CARD, 18, COLOR_STROKE));
         topPanel.setElevation(dp(8));
@@ -378,6 +400,10 @@ public class MainActivity extends Activity implements
         infoText.setTextColor(COLOR_INK);
         infoText.setSingleLine(true);
         infoText.setEllipsize(TextUtils.TruncateAt.END);
+        // 48dp tap target (tap copies coordinates), text centred
+        // in it so the card does not look bloated (v1.21).
+        infoText.setMinHeight(dp(48));
+        infoText.setGravity(Gravity.CENTER_VERTICAL);
         infoText.setContentDescription("Current coordinates. "
                 + "Tap to copy.");
         infoText.setOnClickListener(new View.OnClickListener() {
@@ -395,7 +421,7 @@ public class MainActivity extends Activity implements
         LinearLayout.LayoutParams infoParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
-        infoParams.topMargin = dp(6);
+        infoParams.topMargin = dp(2);
         topPanel.addView(infoText, infoParams);
 
         detailText = new TextView(this);
@@ -408,7 +434,7 @@ public class MainActivity extends Activity implements
         detailParams.topMargin = dp(2);
         topPanel.addView(detailText, detailParams);
 
-        LinearLayout chipRow = new LinearLayout(this);
+        chipRow = new LinearLayout(this);
         chipRow.setOrientation(LinearLayout.HORIZONTAL);
         LinearLayout.LayoutParams chipRowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -435,6 +461,18 @@ public class MainActivity extends Activity implements
         statusParams.leftMargin = dp(6);
         chipRow.addView(statusPill, statusParams);
         topPanel.addView(chipRow, chipRowParams);
+        // Second chip row, used only when the first would overflow
+        // (narrow screen / large font): the status pill moves here
+        // instead of being squeezed or clipped (v1.21).
+        chipRow2 = new LinearLayout(this);
+        chipRow2.setOrientation(LinearLayout.HORIZONTAL);
+        chipRow2.setVisibility(View.GONE);
+        LinearLayout.LayoutParams chipRow2Params =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        chipRow2Params.topMargin = dp(6);
+        topPanel.addView(chipRow2, chipRow2Params);
 
         guideBar = new LinearLayout(this);
         guideBar.setOrientation(LinearLayout.HORIZONTAL);
@@ -493,7 +531,7 @@ public class MainActivity extends Activity implements
         guideParams.topMargin = dp(10);
         topPanel.addView(guideBar, guideParams);
 
-        final FrameLayout.LayoutParams topParams = new FrameLayout.LayoutParams(
+        topParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         topParams.gravity = Gravity.TOP;
@@ -502,7 +540,7 @@ public class MainActivity extends Activity implements
 
         // Zoom card on the right; the compass is separate so it can be
         // dragged anywhere on the map (double-tap it to reset position).
-        LinearLayout zoomCard = new LinearLayout(this);
+        zoomCard = new LinearLayout(this);
         zoomCard.setOrientation(LinearLayout.VERTICAL);
         zoomCard.setBackground(roundedBg(COLOR_CARD, 16, COLOR_STROKE));
         zoomCard.setElevation(dp(6));
@@ -547,7 +585,7 @@ public class MainActivity extends Activity implements
         zoomCard.addView(labelsButton,
                 new LinearLayout.LayoutParams(dp(60), dp(52)));
 
-        final FrameLayout.LayoutParams zoomParams = new FrameLayout.LayoutParams(
+        zoomParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT);
         zoomParams.gravity = Gravity.RIGHT | Gravity.CENTER_VERTICAL;
@@ -576,7 +614,7 @@ public class MainActivity extends Activity implements
         restoreCompassPosition();
 
         // Bottom action bar: floating card, Center is the primary action.
-        LinearLayout bottomBar = new LinearLayout(this);
+        bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
         bottomBar.setBackground(roundedBg(COLOR_CARD, 20, COLOR_STROKE));
         bottomBar.setElevation(dp(10));
@@ -649,8 +687,24 @@ public class MainActivity extends Activity implements
                     int right, int bottom, int oldLeft, int oldTop,
                     int oldRight, int oldBottom) {
                 clampCompassOnScreen();
+                if (right - left != oldRight - oldLeft
+                        || bottom - top != oldBottom - oldTop) {
+                    layoutOverlays();
+                }
             }
         });
+        // Top card height changes (guide bar, chip wrap) move the
+        // visible gap, so the map centre offset follows them.
+        View.OnLayoutChangeListener gapListener =
+                new View.OnLayoutChangeListener() {
+                    public void onLayoutChange(View v, int left, int top,
+                            int right, int bottom, int oldLeft,
+                            int oldTop, int oldRight, int oldBottom) {
+                        updateMapCenterOffset();
+                    }
+                };
+        topPanel.addOnLayoutChangeListener(gapListener);
+        bottomBar.addOnLayoutChangeListener(gapListener);
 
         setContentView(root);
         // Edge to edge (enforced from targetSdk 35): the window spans
@@ -666,8 +720,13 @@ public class MainActivity extends Activity implements
                         int right;
                         int bottom;
                         if (Build.VERSION.SDK_INT >= 30) {
+                            // Include the display cutout so map and
+                            // cards never extend under a camera
+                            // punch-hole in landscape (v1.21).
                             Insets bars = insets.getInsets(
-                                    WindowInsets.Type.systemBars());
+                                    WindowInsets.Type.systemBars()
+                                            | WindowInsets.Type
+                                                    .displayCutout());
                             left = bars.left;
                             top = bars.top;
                             right = bars.right;
@@ -709,6 +768,7 @@ public class MainActivity extends Activity implements
                         }
                         bringCompassToFront();
                         clampCompassOnScreen();
+                        layoutOverlays();
                         return WindowInsets.CONSUMED;
                     }
                 });
@@ -787,6 +847,134 @@ public class MainActivity extends Activity implements
         } catch (Throwable ignored) {
             // Cosmetic only.
         }
+    }
+
+
+    // ---------- Landscape / short-height overlay layout (v1.21) ----------
+
+    // Rotation is handled without recreation (configChanges), so
+    // overlays and any open dialog must be re-laid-out by hand.
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (rootView != null) {
+            rootView.post(new Runnable() {
+                public void run() {
+                    layoutOverlays();
+                    clampCompassOnScreen();
+                    relayoutOpenDialogs();
+                }
+            });
+        }
+    }
+
+    // In landscape the full-width top card used to cover the zoom
+    // card (+ / - / Aa untappable) and the map centre sat under
+    // the top card. Fixes: the top card narrows to the left
+    // (max 420dp, always leaving the zoom column clear), the
+    // detail line hides to compact it, the zoom card centres in
+    // the gap above the bottom bar, chips wrap if they would
+    // overflow, and the map centre offsets into the visible gap.
+    // Portrait layout is unchanged.
+    private void layoutOverlays() {
+        if (rootView == null || topPanel == null || zoomCard == null) {
+            return;
+        }
+        int rootW = rootView.getWidth();
+        int rootH = rootView.getHeight();
+        if (rootW == 0 || rootH == 0 || layingOutOverlays) return;
+        layingOutOverlays = true;
+        try {
+            boolean landscape = rootW > rootH;
+            boolean shortHeight = rootH < dp(520);
+            int topWidth = FrameLayout.LayoutParams.MATCH_PARENT;
+            if (landscape) {
+                topWidth = Math.min(dp(420), rootW - dp(108));
+                if (topWidth < dp(280)) topWidth = dp(280);
+            }
+            if (topParams.width != topWidth) {
+                topParams.width = topWidth;
+                topPanel.setLayoutParams(topParams);
+            }
+            int detailVis = landscape ? View.GONE : View.VISIBLE;
+            if (detailText != null
+                    && detailText.getVisibility() != detailVis) {
+                detailText.setVisibility(detailVis);
+            }
+            int zoomTop = shortHeight ? barInsetTop + dp(12) : dp(56);
+            int zoomBottom = shortHeight
+                    ? barInsetBottom + dp(88) : 0;
+            if (zoomParams.topMargin != zoomTop
+                    || zoomParams.bottomMargin != zoomBottom) {
+                zoomParams.topMargin = zoomTop;
+                zoomParams.bottomMargin = zoomBottom;
+                zoomCard.setLayoutParams(zoomParams);
+            }
+            updateChipWrap(rootW, landscape);
+        } finally {
+            layingOutOverlays = false;
+        }
+        updateMapCenterOffset();
+    }
+
+    // Heading + Following + status pill need about 312dp at font
+    // scale 1.0; if the card inner width cannot hold them, the
+    // status pill moves to a second row rather than clipping.
+    private void updateChipWrap(int rootW, boolean landscape) {
+        if (chipRow == null || chipRow2 == null || statusPill == null) {
+            return;
+        }
+        float density = getResources().getDisplayMetrics().density;
+        float fontScale = getResources().getConfiguration().fontScale;
+        float cardWdp = landscape
+                ? Math.min(420f, rootW / density - 108f)
+                : rootW / density - 24f;
+        float innerWdp = cardWdp - 32f; // card padding
+        boolean wrap = innerWdp < 312f * fontScale;
+        if (wrap == chipsWrapped) return;
+        chipsWrapped = wrap;
+        if (wrap) {
+            chipRow.removeView(statusPill);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            chipRow2.addView(statusPill, p);
+            chipRow2.setVisibility(View.VISIBLE);
+        } else {
+            chipRow2.removeView(statusPill);
+            chipRow2.setVisibility(View.GONE);
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            p.leftMargin = dp(6);
+            chipRow.addView(statusPill, p);
+        }
+    }
+
+    // Short-height layouts: shift the map centre into the visible
+    // gap between the top card bottom and the bottom bar top, so
+    // the blue dot is never under a card while following/guiding.
+    // Applied regardless of follow state (removing it on drag
+    // would make the map jump under the finger); portrait keeps
+    // offset 0, where the centre is already clear of both cards.
+    private void updateMapCenterOffset() {
+        if (mapView == null || topPanel == null || bottomBar == null) {
+            return;
+        }
+        int mapH = mapView.getHeight();
+        if (mapH == 0) return;
+        float offset = 0;
+        if (mapH < dp(520)) {
+            int gapTop = topPanel.getBottom();
+            int gapBottom = bottomBar.getTop();
+            if (gapBottom > gapTop && gapBottom > 0) {
+                offset = (gapTop + gapBottom) / 2f
+                        - barInsetTop - mapH / 2f;
+                float maxOffset = mapH / 4f;
+                if (offset > maxOffset) offset = maxOffset;
+                if (offset < -maxOffset) offset = -maxOffset;
+            }
+        }
+        mapView.setCenterOffsetY(offset);
     }
 
     // If a previous run crashed and the crash screen could not be
@@ -1321,7 +1509,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.20"));
+                "Compass Map", "Version 1.21"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -1364,7 +1552,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.20");
+                                    "Compass Map 1.21");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -1473,6 +1661,15 @@ public class MainActivity extends Activity implements
     }
 
     private void showDialog(final Dialog dialog, final View content) {
+        showDialog(dialog, content, false);
+    }
+
+    // keyboard=true for dialogs with a text field: the soft-input
+    // mode is set BEFORE show() so the window resizes around the
+    // keyboard from the start instead of the footer ending up
+    // behind it in landscape (v1.21).
+    private void showDialog(final Dialog dialog, final View content,
+                            boolean keyboard) {
         // Landscape / small-screen safety: keep the drag handle and
         // the final button row outside a height-capped ScrollView
         // holding everything between them, so buttons stay reachable
@@ -1494,13 +1691,31 @@ public class MainActivity extends Activity implements
                         card.removeView(child);
                         middle.addView(child);
                     }
+                    final View contentRef = content;
                     ScrollView scroll = new ScrollView(this) {
                         protected void onMeasure(int widthSpec,
                                                  int heightSpec) {
-                            int maxH = (int) (getResources()
-                                    .getDisplayMetrics().heightPixels
-                                    * 0.8f) - dp(150);
-                            if (maxH < dp(140)) maxH = dp(140);
+                            // Cap by the actually visible height
+                            // (shrinks when the keyboard opens with
+                            // ADJUST_RESIZE), reserving ~137dp for
+                            // handle/header/footer/padding so the
+                            // button row stays reachable (v1.21).
+                            int displayH = getResources()
+                                    .getDisplayMetrics().heightPixels;
+                            Rect visible = new Rect();
+                            contentRef.getWindowVisibleDisplayFrame(
+                                    visible);
+                            int avail = displayH - barInsetTop
+                                    - barInsetBottom;
+                            if (visible.height() > 0
+                                    && visible.height() < avail) {
+                                avail = visible.height();
+                            }
+                            int maxH = avail - dp(137);
+                            int oldCap = (int) (displayH * 0.8f)
+                                    - dp(150);
+                            if (maxH > oldCap) maxH = oldCap;
+                            if (maxH < dp(48)) maxH = dp(48);
                             int capped = MeasureSpec.makeMeasureSpec(
                                     maxH, MeasureSpec.AT_MOST);
                             super.onMeasure(widthSpec, capped);
@@ -1520,13 +1735,90 @@ public class MainActivity extends Activity implements
         }
         makeDialogDraggable(dialog, content);
         dialog.setContentView(content);
+        if (keyboard && dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                            | WindowManager.LayoutParams
+                                    .SOFT_INPUT_ADJUST_RESIZE);
+        }
+        // Track for rotation re-layout; untrack on dismiss.
+        openDialogs.add(dialog);
+        openDialogContents.add(content);
+        dialog.setOnDismissListener(
+                new DialogInterface.OnDismissListener() {
+                    public void onDismiss(DialogInterface d) {
+                        int i = openDialogs.indexOf(dialog);
+                        if (i >= 0) {
+                            openDialogs.remove(i);
+                            openDialogContents.remove(i);
+                        }
+                    }
+                });
         dialog.show();
         if (dialog.getWindow() != null) {
-            int screenW = getResources().getDisplayMetrics().widthPixels;
-            int width = Math.min(screenW - dp(80), dp(420));
-            if (width < dp(240)) width = Math.min(screenW - dp(24), dp(420));
-            dialog.getWindow().setLayout(width,
+            dialog.getWindow().setLayout(dialogWidth(),
                     WindowManager.LayoutParams.WRAP_CONTENT);
+        }
+    }
+
+    private int dialogWidth() {
+        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int width = Math.min(screenW - dp(80), dp(420));
+        if (width < dp(240)) width = Math.min(screenW - dp(24), dp(420));
+        return width;
+    }
+
+    // After rotation, re-apply the width formula and clamp every
+    // open dialog inside the visible bounds (v1.21). Posted so
+    // the new insets/size are known; clamped again after layout
+    // because the content height changes with the new width.
+    private void relayoutOpenDialogs() {
+        for (int i = 0; i < openDialogs.size(); i++) {
+            final Dialog dialog = openDialogs.get(i);
+            final View content = openDialogContents.get(i);
+            if (dialog.getWindow() == null || !dialog.isShowing()) {
+                continue;
+            }
+            dialog.getWindow().setLayout(dialogWidth(),
+                    WindowManager.LayoutParams.WRAP_CONTENT);
+            clampDialogPosition(dialog, content, dialogWidth());
+            content.post(new Runnable() {
+                public void run() {
+                    clampDialogPosition(dialog, content,
+                            content.getWidth());
+                }
+            });
+        }
+    }
+
+    // Window x/y are offsets from screen centre; clamp them so
+    // the whole dialog stays inside the visible area inside the
+    // system bars / cutout, never behind them (v1.21).
+    private void clampDialogPosition(Dialog dialog, View content,
+                                     int contentWidth) {
+        Window window = dialog.getWindow();
+        if (window == null) return;
+        int displayW = getResources().getDisplayMetrics().widthPixels;
+        int displayH = getResources().getDisplayMetrics().heightPixels;
+        int w = contentWidth > 0 ? contentWidth : dialogWidth();
+        int h = content.getHeight();
+        int maxX = Math.max(0,
+                (displayW - barInsetLeft - barInsetRight - w) / 2);
+        int maxY = Math.max(0,
+                (displayH - barInsetTop - barInsetBottom - h) / 2);
+        int shiftX = (barInsetLeft - barInsetRight) / 2;
+        int shiftY = (barInsetTop - barInsetBottom) / 2;
+        WindowManager.LayoutParams params = window.getAttributes();
+        int x = params.x;
+        int y = params.y;
+        if (x < shiftX - maxX) x = shiftX - maxX;
+        if (x > shiftX + maxX) x = shiftX + maxX;
+        if (y < shiftY - maxY) y = shiftY - maxY;
+        if (y > shiftY + maxY) y = shiftY + maxY;
+        if (x != params.x || y != params.y) {
+            params.x = x;
+            params.y = y;
+            window.setAttributes(params);
         }
     }
 
@@ -1562,20 +1854,26 @@ public class MainActivity extends Activity implements
                                 HapticFeedbackConstants.LONG_PRESS);
                     }
                     if (state[4] == 1) {
+                        // Clamp inside the visible area (system
+                        // bars / cutout subtracted), like the
+                        // compass bounds (v1.21).
                         int displayW =
                                 getResources().getDisplayMetrics().widthPixels;
                         int displayH =
                                 getResources().getDisplayMetrics().heightPixels;
-                        int maxX = Math.max(0,
-                                (displayW - content.getWidth()) / 2);
-                        int maxY = Math.max(0,
-                                (displayH - content.getHeight()) / 2);
+                        int maxX = Math.max(0, (displayW - barInsetLeft
+                                - barInsetRight - content.getWidth()) / 2);
+                        int maxY = Math.max(0, (displayH - barInsetTop
+                                - barInsetBottom
+                                - content.getHeight()) / 2);
+                        int shiftX = (barInsetLeft - barInsetRight) / 2;
+                        int shiftY = (barInsetTop - barInsetBottom) / 2;
                         int newX = Math.round(state[2] + dx);
                         int newY = Math.round(state[3] + dy);
-                        if (newX < -maxX) newX = -maxX;
-                        if (newX > maxX) newX = maxX;
-                        if (newY < -maxY) newY = -maxY;
-                        if (newY > maxY) newY = maxY;
+                        if (newX < shiftX - maxX) newX = shiftX - maxX;
+                        if (newX > shiftX + maxX) newX = shiftX + maxX;
+                        if (newY < shiftY - maxY) newY = shiftY - maxY;
+                        if (newY > shiftY + maxY) newY = shiftY + maxY;
                         params.x = newX;
                         params.y = newY;
                         window.setAttributes(params);
@@ -1839,13 +2137,8 @@ public class MainActivity extends Activity implements
                 });
         card.addView(dialogButtonRow(cancel, save));
 
-        showDialog(dialog, card);
+        showDialog(dialog, card, true);
         input.requestFocus();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
     }
 
     private void doSaveSpot(String name, double lat, double lon) {
@@ -2294,13 +2587,8 @@ public class MainActivity extends Activity implements
                 });
         card.addView(dialogButtonRow(cancel, save));
 
-        showDialog(dialog, card);
+        showDialog(dialog, card, true);
         input.requestFocus();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
     }
 
     private void showSpotOnMap(int index) {
@@ -2366,6 +2654,7 @@ public class MainActivity extends Activity implements
         }
         undoText.setText(text);
         undoBar.setVisibility(View.VISIBLE);
+        if (mapView != null) mapView.setAttributionLifted(true);
         undoBar.bringToFront();
         bringCompassToFront();
         undoHandler.removeCallbacks(undoHideRunnable);
@@ -2374,6 +2663,7 @@ public class MainActivity extends Activity implements
 
     private void hideUndoBar() {
         if (undoBar != null) undoBar.setVisibility(View.GONE);
+        if (mapView != null) mapView.setAttributionLifted(false);
         deletedSpot = null;
         deletedIndex = -1;
         deletedWasGuide = false;
@@ -3236,13 +3526,8 @@ public class MainActivity extends Activity implements
                 });
         card.addView(dialogButtonRow(cancel, show));
 
-        showDialog(dialog, card);
+        showDialog(dialog, card, true);
         input.requestFocus();
-        if (dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                            | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-        }
     }
 
     private void noteIfSwapped() {

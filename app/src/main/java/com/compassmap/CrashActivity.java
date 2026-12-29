@@ -15,6 +15,7 @@ import android.os.Bundle;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -178,6 +179,39 @@ public class CrashActivity extends Activity {
                 LinearLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
         root.requestApplyInsets();
+        applyDarkBarAppearance();
+    }
+
+    // Dark root background needs LIGHT (white) system-bar icons;
+    // the light theme would otherwise draw dark icons on dark
+    // (v1.21). Guarded: cosmetic only, never block the report.
+    private void applyDarkBarAppearance() {
+        try {
+            if (Build.VERSION.SDK_INT >= 23) {
+                int flags = getWindow().getDecorView()
+                        .getSystemUiVisibility();
+                flags &= ~View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                if (Build.VERSION.SDK_INT >= 26) {
+                    flags &= ~View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                }
+                getWindow().getDecorView().setSystemUiVisibility(flags);
+            }
+        } catch (Throwable ignored) {
+            // Cosmetic only.
+        }
+        if (Build.VERSION.SDK_INT < 30) return;
+        try {
+            WindowInsetsController controller =
+                    getWindow().getInsetsController();
+            if (controller != null) {
+                controller.setSystemBarsAppearance(0,
+                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                | WindowInsetsController
+                                        .APPEARANCE_LIGHT_NAVIGATION_BARS);
+            }
+        } catch (Throwable ignored) {
+            // Cosmetic only.
+        }
     }
 
     // Trace lookup order: rotation state first (it is exactly what

@@ -109,9 +109,19 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.20 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.21 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
+    // Vertical shift of the map centre from the view centre, set by
+    // MainActivity in short-height (landscape) layouts so the blue
+    // dot sits in the visible gap between the top card and the
+    // bottom bar instead of under the top card (v1.21). Every
+    // projection path uses centerScreenY(), so pan / pinch /
+    // long-press / pin taps stay consistent with what is drawn.
+    private float centerOffsetY = 0;
+    // Attribution pill lifts above the undo pill while that is
+    // shown, so the two never overlap (v1.21).
+    private boolean attributionLifted = false;
     private ExecutorService executor;
     private File tileDir;
 
@@ -371,7 +381,25 @@ public class MapView extends View {
     }
 
     public void zoomBy(double delta) {
-        zoomAt(getWidth() / 2f, getHeight() / 2f, delta);
+        zoomAt(getWidth() / 2f, centerScreenY(), delta);
+    }
+
+    public void setCenterOffsetY(float offsetY) {
+        if (Math.abs(offsetY - centerOffsetY) > 0.5f) {
+            centerOffsetY = offsetY;
+            invalidate();
+        }
+    }
+
+    public void setAttributionLifted(boolean lifted) {
+        if (attributionLifted != lifted) {
+            attributionLifted = lifted;
+            invalidate();
+        }
+    }
+
+    private float centerScreenY() {
+        return getHeight() / 2f + centerOffsetY;
     }
 
     public void setCurrentLocation(double lat, double lon, float accuracyMetres) {
@@ -467,7 +495,7 @@ public class MapView extends View {
         double cx = lonToWorldX(centerLon, zoom);
         double cy = latToWorldY(centerLat, zoom);
         double wx = cx + (sx - getWidth() / 2.0) / labelScale;
-        double wy = cy + (sy - getHeight() / 2.0) / labelScale;
+        double wy = cy + (sy - centerScreenY()) / labelScale;
         return new double[]{worldYToLat(wy, zoom), worldXToLon(wx, zoom)};
     }
 
@@ -481,7 +509,7 @@ public class MapView extends View {
         if (dx > world / 2.0) dx -= world;
         if (dx < -world / 2.0) dx += world;
         out[0] = (float) (dx * scale + getWidth() / 2.0);
-        out[1] = (float) ((wy - cy) * scale + getHeight() / 2.0);
+        out[1] = (float) ((wy - cy) * scale + centerScreenY());
     }
 
     private void zoomAt(float sx, float sy, double delta) {
@@ -490,7 +518,7 @@ public class MapView extends View {
         double wx = lonToWorldX(ll[1], zoom);
         double wy = latToWorldY(ll[0], zoom);
         double cx = wx - (sx - getWidth() / 2.0) / labelScale;
-        double cy = wy - (sy - getHeight() / 2.0) / labelScale;
+        double cy = wy - (sy - centerScreenY()) / labelScale;
         centerLon = worldXToLon(cx, zoom);
         centerLat = worldYToLat(cy, zoom);
         checkViewportGeneration();
@@ -518,8 +546,8 @@ public class MapView extends View {
 
         double leftWorld = cx - w / (2.0 * scale);
         double rightWorld = cx + w / (2.0 * scale);
-        double topWorld = cy - h / (2.0 * scale);
-        double bottomWorld = cy + h / (2.0 * scale);
+        double topWorld = cy - centerScreenY() / scale;
+        double bottomWorld = cy + (h - centerScreenY()) / scale;
 
         int txStart = (int) Math.floor(leftWorld / 256.0);
         int txEnd = (int) Math.floor(rightWorld / 256.0);
@@ -533,7 +561,8 @@ public class MapView extends View {
             int wrappedX = ((tx % tilesPerSide) + tilesPerSide) % tilesPerSide;
             for (int ty = tyStart; ty <= tyEnd; ty++) {
                 float left = (float) ((tx * 256.0 - cx) * scale + w / 2.0);
-                float top = (float) ((ty * 256.0 - cy) * scale + h / 2.0);
+                float top = (float) ((ty * 256.0 - cy) * scale
+                        + centerScreenY());
                 // +1 px overlap avoids hairline gaps between tiles.
                 dest.set(left, top, left + (float) tileSize + 1, top + (float) tileSize + 1);
                 Bitmap bmp = getTile(tz, wrappedX, ty);
@@ -569,7 +598,14 @@ public class MapView extends View {
                 if (label.length() > 18) {
                     label = label.substring(0, 17) + "\u2026";
                 }
+                // Flip the label to the left of the pin near the
+                // right edge so the name is never clipped (v1.21).
+                float labelW = labelPaint.measureText(label);
                 float lx = pt[0] + dp(12);
+                if (lx + labelW > w - dp(4)) {
+                    lx = pt[0] - dp(12) - labelW;
+                }
+                if (lx < dp(4)) lx = dp(4);
                 float ly = pt[1] - dp(12);
                 canvas.drawText(label, lx, ly, labelHaloPaint);
                 canvas.drawText(label, lx, ly, labelPaint);
@@ -629,17 +665,23 @@ public class MapView extends View {
 
         // Small centre crosshair.
         float ccx = w / 2f;
-        float ccy = h / 2f;
+        float ccy = centerScreenY();
         canvas.drawLine(ccx - dp(8), ccy, ccx + dp(8), ccy, crosshairPaint);
         canvas.drawLine(ccx, ccy - dp(8), ccx, ccy + dp(8), crosshairPaint);
 
         // Required OpenStreetMap attribution, as a pill above the bottom bar.
         String attribution = "\u00A9 OpenStreetMap contributors";
         float attrW = attributionPaint.measureText(attribution);
-        RectF attrPill = new RectF(dp(12), h - dp(94),
-                dp(12) + attrW + dp(16), h - dp(74));
+        // Bottom bar top is at h-76dp: the pill (h-100..h-80)
+        // clears it by 4dp. While the undo pill is shown (it spans
+        // h-140..h-84) the attribution lifts to h-148..h-128 so
+        // the two never overlap (v1.21).
+        float attrBottom = attributionLifted ? dp(128) : dp(80);
+        RectF attrPill = new RectF(dp(12), h - attrBottom - dp(20),
+                dp(12) + attrW + dp(16), h - attrBottom);
         canvas.drawRoundRect(attrPill, dp(10), dp(10), attributionBgPaint);
-        canvas.drawText(attribution, dp(20), h - dp(80), attributionPaint);
+        canvas.drawText(attribution, dp(20), h - attrBottom - dp(6),
+                attributionPaint);
     }
 
     private void drawPin(Canvas canvas, float x, float y, boolean selected) {
