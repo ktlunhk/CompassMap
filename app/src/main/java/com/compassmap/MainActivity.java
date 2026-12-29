@@ -104,6 +104,8 @@ public class MainActivity extends Activity implements
     private TextView infoText;
     private TextView compassText;
     private TextView guideText;
+    private TextView guideDetailText;
+    private Button guideCloseButton;
     private LinearLayout guideBar;
     private Button screenButton;
     private LinearLayout undoBar;
@@ -124,6 +126,7 @@ public class MainActivity extends Activity implements
     private LinearLayout chipRow2;
     private FrameLayout.LayoutParams topParams;
     private FrameLayout.LayoutParams zoomParams;
+    private FrameLayout.LayoutParams undoParams;
     private boolean chipsWrapped = false;
     private boolean layingOutOverlays = false;
     // Open dialogs, so rotation can re-apply width and re-clamp
@@ -140,6 +143,13 @@ public class MainActivity extends Activity implements
     private float compassStartX = 0;
     private float compassStartY = 0;
     private boolean compassMoved = false;
+    // True once the user has dragged the compass (or a saved
+    // position was restored): rotation then reapplies the saved
+    // fraction. False = default position, which is recomputed
+    // per orientation so it never covers the zoom card (v1.22).
+    private boolean compassUserPlaced = false;
+    private float compassFracX = -1f;
+    private float compassFracY = -1f;
     private long compassLastTap = 0;
     // Latest system-bar insets. The root is edge-to-edge, so its
     // full size includes area behind the status/navigation bars;
@@ -481,22 +491,41 @@ public class MainActivity extends Activity implements
                 Color.rgb(253, 186, 116)));
         guideBar.setPadding(dp(11), dp(4), dp(6), dp(4));
         guideBar.setVisibility(View.GONE);
+        // Name and directions are separate lines (v1.22): a long
+        // spot name ellipsizes on its own line and can no longer
+        // push the distance / turn instruction off the end. The
+        // stop control is a real 48dp button, not a trailing glyph.
+        LinearLayout guideTexts = new LinearLayout(this);
+        guideTexts.setOrientation(LinearLayout.VERTICAL);
+        guideTexts.setGravity(Gravity.CENTER_VERTICAL);
         guideText = new TextView(this);
         guideText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         guideText.setTypeface(Typeface.DEFAULT_BOLD);
         guideText.setTextColor(Color.rgb(154, 52, 18));
-        guideText.setMaxLines(2);
-        guideText.setMinHeight(dp(48));
-        guideText.setGravity(Gravity.CENTER_VERTICAL);
+        guideText.setSingleLine(true);
         guideText.setEllipsize(TextUtils.TruncateAt.END);
-        guideText.setContentDescription("Guide directions. "
+        guideTexts.addView(guideText, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        guideDetailText = new TextView(this);
+        guideDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        guideDetailText.setTypeface(Typeface.DEFAULT_BOLD);
+        guideDetailText.setTextColor(Color.rgb(154, 52, 18));
+        guideDetailText.setMaxLines(2);
+        guideDetailText.setEllipsize(TextUtils.TruncateAt.END);
+        guideTexts.addView(guideDetailText,
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT));
+        guideTexts.setMinimumHeight(dp(48));
+        guideTexts.setContentDescription("Guide directions. "
                 + "Tap to stop guiding.");
-        guideText.setOnClickListener(new View.OnClickListener() {
+        guideTexts.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 stopGuide();
             }
         });
-        guideBar.addView(guideText, new LinearLayout.LayoutParams(
+        guideBar.addView(guideTexts, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         screenButton = new Button(this);
         screenButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
@@ -524,6 +553,29 @@ public class MainActivity extends Activity implements
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(48));
         screenParams.leftMargin = dp(8);
         guideBar.addView(screenButton, screenParams);
+        guideCloseButton = new Button(this);
+        guideCloseButton.setText("\u2715");
+        guideCloseButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        guideCloseButton.setAllCaps(false);
+        guideCloseButton.setTypeface(Typeface.DEFAULT_BOLD);
+        guideCloseButton.setTextColor(Color.rgb(154, 52, 18));
+        guideCloseButton.setPadding(0, 0, 0, 0);
+        guideCloseButton.setStateListAnimator(null);
+        guideCloseButton.setElevation(0);
+        guideCloseButton.setMinWidth(dp(48));
+        guideCloseButton.setMinHeight(dp(48));
+        guideCloseButton.setBackground(buttonBg(
+                Color.rgb(255, 237, 213), Color.rgb(254, 215, 170), 999));
+        guideCloseButton.setContentDescription("Stop guiding");
+        guideCloseButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                stopGuide();
+            }
+        });
+        LinearLayout.LayoutParams guideCloseParams =
+                new LinearLayout.LayoutParams(dp(48), dp(48));
+        guideCloseParams.leftMargin = dp(6);
+        guideBar.addView(guideCloseButton, guideCloseParams);
         updateScreenButton();
         LinearLayout.LayoutParams guideParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -671,7 +723,7 @@ public class MainActivity extends Activity implements
         });
         undoBar.addView(undoButton, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, dp(48)));
-        final FrameLayout.LayoutParams undoParams =
+        undoParams =
                 new FrameLayout.LayoutParams(
                         FrameLayout.LayoutParams.MATCH_PARENT,
                         FrameLayout.LayoutParams.WRAP_CONTENT);
@@ -860,7 +912,7 @@ public class MainActivity extends Activity implements
             rootView.post(new Runnable() {
                 public void run() {
                     layoutOverlays();
-                    clampCompassOnScreen();
+                    repositionCompassAfterRotation();
                     relayoutOpenDialogs();
                 }
             });
@@ -886,16 +938,24 @@ public class MainActivity extends Activity implements
         try {
             boolean landscape = rootW > rootH;
             boolean shortHeight = rootH < dp(520);
+            // Narrow the top card whenever height is short, in
+            // either orientation (v1.22): split-screen short
+            // portrait had the same zoom-under-top-card overlap
+            // as landscape. Width subtracts the side insets so a
+            // landscape nav bar / cutout cannot push the card
+            // over the zoom column.
             int topWidth = FrameLayout.LayoutParams.MATCH_PARENT;
-            if (landscape) {
-                topWidth = Math.min(dp(420), rootW - dp(108));
-                if (topWidth < dp(280)) topWidth = dp(280);
+            if (landscape || shortHeight) {
+                topWidth = Math.min(dp(420), rootW - dp(84)
+                        - barInsetLeft - barInsetRight);
+                if (topWidth < dp(200)) topWidth = dp(200);
             }
             if (topParams.width != topWidth) {
                 topParams.width = topWidth;
                 topPanel.setLayoutParams(topParams);
             }
-            int detailVis = landscape ? View.GONE : View.VISIBLE;
+            int detailVis = (landscape || shortHeight)
+                    ? View.GONE : View.VISIBLE;
             if (detailText != null
                     && detailText.getVisibility() != detailVis) {
                 detailText.setVisibility(detailVis);
@@ -909,6 +969,16 @@ public class MainActivity extends Activity implements
                 zoomParams.bottomMargin = zoomBottom;
                 zoomCard.setLayoutParams(zoomParams);
             }
+            // Short height: the undo pill would overlap the Aa
+            // button, so it stops clear of the zoom column.
+            if (undoParams != null) {
+                int undoRight = dp(12) + barInsetRight
+                        + (shortHeight ? dp(72) : 0);
+                if (undoParams.rightMargin != undoRight) {
+                    undoParams.rightMargin = undoRight;
+                    undoBar.setLayoutParams(undoParams);
+                }
+            }
             updateChipWrap(rootW, landscape);
         } finally {
             layingOutOverlays = false;
@@ -916,20 +986,29 @@ public class MainActivity extends Activity implements
         updateMapCenterOffset();
     }
 
-    // Heading + Following + status pill need about 312dp at font
-    // scale 1.0; if the card inner width cannot hold them, the
-    // status pill moves to a second row rather than clipping.
+    // Heading + Following + status pill: measured with the
+    // actual current texts (v1.22, was a 312dp estimate that
+    // long status texts like "Last fix 2 h ago" could exceed);
+    // if the card inner width cannot hold them, the status pill
+    // moves to a second row rather than clipping.
     private void updateChipWrap(int rootW, boolean landscape) {
         if (chipRow == null || chipRow2 == null || statusPill == null) {
             return;
         }
-        float density = getResources().getDisplayMetrics().density;
-        float fontScale = getResources().getConfiguration().fontScale;
-        float cardWdp = landscape
-                ? Math.min(420f, rootW / density - 108f)
-                : rootW / density - 24f;
-        float innerWdp = cardWdp - 32f; // card padding
-        boolean wrap = innerWdp < 312f * fontScale;
+        float cardW;
+        if (topParams != null && topParams.width > 0) {
+            cardW = topParams.width;
+        } else {
+            cardW = rootW - barInsetLeft - barInsetRight - dp(24);
+        }
+        float innerW = cardW - dp(32); // card padding
+        float headingW = Math.min(dp(150),
+                chipTextWidth(compassText) + dp(20));
+        float needed = headingW + dp(6)
+                + chipTextWidth(followChip) + dp(20)
+                + dp(6) + chipTextWidth(statusPill) + dp(18)
+                + dp(6); // minimum spacer
+        boolean wrap = needed > innerW;
         if (wrap == chipsWrapped) return;
         chipsWrapped = wrap;
         if (wrap) {
@@ -948,6 +1027,11 @@ public class MainActivity extends Activity implements
             p.leftMargin = dp(6);
             chipRow.addView(statusPill, p);
         }
+    }
+
+    private float chipTextWidth(TextView chip) {
+        if (chip == null || chip.getText() == null) return 0;
+        return chip.getPaint().measureText(chip.getText().toString());
     }
 
     // Short-height layouts: shift the map centre into the visible
@@ -1077,6 +1161,14 @@ public class MainActivity extends Activity implements
         statusPill.setContentDescription("GPS status: " + text);
         statusPill.setTextColor(fg);
         statusPill.setBackground(roundedBg(bg, 999, 0));
+        // A longer status text may now need the second chip row.
+        if (rootView != null) {
+            rootView.post(new Runnable() {
+                public void run() {
+                    layoutOverlays();
+                }
+            });
+        }
     }
 
     private Button makeButton(String text, int id, boolean primary) {
@@ -1274,6 +1366,7 @@ public class MainActivity extends Activity implements
                     float dy = event.getRawY() - compassDragRawY;
                     if (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6)) {
                         compassMoved = true;
+                        compassUserPlaced = true;
                     }
                     if (compassMoved && rootView != null) {
                         // Drag lift scales the dial to 1.05 about its
@@ -1401,6 +1494,9 @@ public class MainActivity extends Activity implements
         if (fx > 1) fx = 1;
         if (fy < 0) fy = 0;
         if (fy > 1) fy = 1;
+        compassFracX = fx;
+        compassFracY = fy;
+        compassUserPlaced = true;
         SharedPreferences prefs =
                 getSharedPreferences("compassmap_ui", Context.MODE_PRIVATE);
         prefs.edit()
@@ -1413,39 +1509,126 @@ public class MainActivity extends Activity implements
         if (rootView == null) return;
         rootView.post(new Runnable() {
             public void run() {
+                layoutOverlays();
                 SharedPreferences prefs = getSharedPreferences(
                         "compassmap_ui", Context.MODE_PRIVATE);
                 float fx = prefs.getFloat("compass_x_frac", -1f);
                 float fy = prefs.getFloat("compass_y_frac", -1f);
-                if (fx < 0 || fy < 0) return;
-                float minX = compassMinX();
-                float minY = compassMinY();
-                float rangeX = compassMaxX() - minX;
-                float rangeY = compassMaxY() - minY;
-                if (rangeX <= 0 || rangeY <= 0) return;
-                // Fractions saved by v1.18 could point beyond the
-                // visible boundary; clamping here (and in
-                // clampCompassOnScreen) pulls them back in.
-                if (fx > 1f) fx = 1f;
-                if (fy > 1f) fy = 1f;
-                compassView.setX(minX + fx * rangeX);
-                compassView.setY(minY + fy * rangeY);
-                clampCompassOnScreen();
-                bringCompassToFront();
+                if (fx < 0 || fy < 0) {
+                    // No saved position: orientation-aware default
+                    // that never covers the zoom card (v1.22).
+                    float[] def = defaultCompassXY();
+                    compassView.setX(def[0]);
+                    compassView.setY(def[1]);
+                    clampCompassOnScreen();
+                    bringCompassToFront();
+                    return;
+                }
+                compassUserPlaced = true;
+                compassFracX = Math.min(1f, fx);
+                compassFracY = Math.min(1f, fy);
+                applyCompassFraction();
             }
         });
     }
 
+    private void applyCompassFraction() {
+        float minX = compassMinX();
+        float minY = compassMinY();
+        float rangeX = compassMaxX() - minX;
+        float rangeY = compassMaxY() - minY;
+        if (rangeX <= 0 || rangeY <= 0) return;
+        compassView.setX(minX + compassFracX * rangeX);
+        compassView.setY(minY + compassFracY * rangeY);
+        clampCompassOnScreen();
+        bringCompassToFront();
+    }
+
+    // Rotation: a user-dragged compass keeps its relative
+    // (fraction) place; a default compass moves to the new
+    // orientation's default instead of landing over the zoom
+    // card or another control (v1.22).
+    private void repositionCompassAfterRotation() {
+        if (rootView == null || compassView == null) return;
+        if (compassUserPlaced && compassFracX >= 0) {
+            applyCompassFraction();
+        } else if (!compassUserPlaced) {
+            float[] def = defaultCompassXY();
+            compassView.setX(def[0]);
+            compassView.setY(def[1]);
+            clampCompassOnScreen();
+            bringCompassToFront();
+        } else {
+            clampCompassOnScreen();
+        }
+    }
+
+    // Default compass position. Normal portrait: right side,
+    // above centre (unchanged). Landscape / short height: the
+    // free column between the narrowed top card and the zoom
+    // card, vertically in the gap above the bottom bar, so +
+    // stays tappable; if that column is too narrow, below the
+    // top card on the left.
+    private float[] defaultCompassXY() {
+        float size = compassView.getWidth() > 0
+                ? compassView.getWidth() : dp(108);
+        int rootW = rootView.getWidth();
+        int rootH = rootView.getHeight();
+        boolean shortLayout = rootW > rootH || rootH < dp(520);
+        if (!shortLayout) {
+            float x = compassMaxX() - dp(12);
+            float y = (compassMinY() + compassMaxY()) / 2f - dp(107);
+            return new float[]{clampCompassX(x), clampCompassY(y)};
+        }
+        int gapTop = topPanel != null && topPanel.getBottom() > 0
+                ? topPanel.getBottom() : barInsetTop + dp(180);
+        int gapBottom = bottomBar != null && bottomBar.getTop() > 0
+                ? bottomBar.getTop()
+                : rootH - barInsetBottom - dp(76);
+        float y = (gapTop + gapBottom) / 2f - size / 2f;
+        float maxClearY = gapBottom - dp(4) - size;
+        if (y > maxClearY) y = maxClearY;
+        if (y < compassMinY() + dp(12)) y = compassMinY() + dp(12);
+        int topRight = topPanel != null && topPanel.getRight() > 0
+                ? topPanel.getRight()
+                : barInsetLeft + dp(12) + dp(420);
+        int zoomLeft = zoomCard != null && zoomCard.getLeft() > 0
+                ? zoomCard.getLeft()
+                : rootW - barInsetRight - dp(72);
+        float betweenX = topRight + dp(12);
+        if (betweenX + size <= zoomLeft - dp(8)) {
+            return new float[]{clampCompassX(betweenX),
+                    clampCompassY(y)};
+        }
+        float leftX = compassMinX() + dp(12);
+        float belowTopY = gapTop + dp(8);
+        if (belowTopY + size <= gapBottom - dp(4)) {
+            y = belowTopY;
+        }
+        return new float[]{clampCompassX(leftX), clampCompassY(y)};
+    }
+
+    private float clampCompassX(float x) {
+        if (x < compassMinX()) x = compassMinX();
+        if (x > compassMaxX()) x = compassMaxX();
+        return x;
+    }
+
+    private float clampCompassY(float y) {
+        if (y < compassMinY()) y = compassMinY();
+        if (y > compassMaxY()) y = compassMaxY();
+        return y;
+    }
+
     private void resetCompassPosition() {
         if (rootView == null) return;
-        float targetX = compassMaxX() - dp(12);
-        float targetY = (compassMinY() + compassMaxY()) / 2f
-                - dp(107);
-        if (targetX < compassMinX()) targetX = compassMinX();
-        if (targetY < compassMinY()) targetY = compassMinY();
-        if (targetY > compassMaxY()) targetY = compassMaxY();
+        compassUserPlaced = false;
+        compassFracX = -1f;
+        compassFracY = -1f;
+        float[] def = defaultCompassXY();
         bringCompassToFront();
-        compassView.animate().x(targetX).y(targetY).setDuration(220).start();
+        compassView.animate().x(def[0]).y(def[1])
+                .setDuration(220).start();
         SharedPreferences prefs =
                 getSharedPreferences("compassmap_ui", Context.MODE_PRIVATE);
         prefs.edit().remove("compass_x_frac").remove("compass_y_frac").apply();
@@ -1469,7 +1652,7 @@ public class MainActivity extends Activity implements
                 "Tap Go to jump to coordinates or a pasted maps link.",
                 "In Spots, Export / Import backs up your saved spots.",
                 "Tap the coordinates at the top to copy them.",
-                "While guiding, tap the orange bar to stop; "
+                "While guiding, tap the orange bar or \u2715 to stop; "
                         + "Screen on/off keeps the display awake.",
                 "Tap i for About and privacy."};
         for (int i = 0; i < lines.length; i++) {
@@ -1509,7 +1692,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.21"));
+                "Compass Map", "Version 1.22"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -1552,7 +1735,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.21");
+                                    "Compass Map 1.22");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -1700,8 +1883,7 @@ public class MainActivity extends Activity implements
                             // ADJUST_RESIZE), reserving ~137dp for
                             // handle/header/footer/padding so the
                             // button row stays reachable (v1.21).
-                            int displayH = getResources()
-                                    .getDisplayMetrics().heightPixels;
+                            int displayH = windowHeightPx();
                             Rect visible = new Rect();
                             contentRef.getWindowVisibleDisplayFrame(
                                     visible);
@@ -1761,8 +1943,24 @@ public class MainActivity extends Activity implements
         }
     }
 
+    // App-window size, not full display size, so dialogs fit
+    // the split-screen pane they live in (v1.22 defensive).
+    private int windowWidthPx() {
+        if (rootView != null && rootView.getWidth() > 0) {
+            return rootView.getWidth();
+        }
+        return getResources().getDisplayMetrics().widthPixels;
+    }
+
+    private int windowHeightPx() {
+        if (rootView != null && rootView.getHeight() > 0) {
+            return rootView.getHeight();
+        }
+        return getResources().getDisplayMetrics().heightPixels;
+    }
+
     private int dialogWidth() {
-        int screenW = getResources().getDisplayMetrics().widthPixels;
+        int screenW = windowWidthPx();
         int width = Math.min(screenW - dp(80), dp(420));
         if (width < dp(240)) width = Math.min(screenW - dp(24), dp(420));
         return width;
@@ -1798,8 +1996,8 @@ public class MainActivity extends Activity implements
                                      int contentWidth) {
         Window window = dialog.getWindow();
         if (window == null) return;
-        int displayW = getResources().getDisplayMetrics().widthPixels;
-        int displayH = getResources().getDisplayMetrics().heightPixels;
+        int displayW = windowWidthPx();
+        int displayH = windowHeightPx();
         int w = contentWidth > 0 ? contentWidth : dialogWidth();
         int h = content.getHeight();
         int maxX = Math.max(0,
@@ -1857,10 +2055,8 @@ public class MainActivity extends Activity implements
                         // Clamp inside the visible area (system
                         // bars / cutout subtracted), like the
                         // compass bounds (v1.21).
-                        int displayW =
-                                getResources().getDisplayMetrics().widthPixels;
-                        int displayH =
-                                getResources().getDisplayMetrics().heightPixels;
+                        int displayW = windowWidthPx();
+                        int displayH = windowHeightPx();
                         int maxX = Math.max(0, (displayW - barInsetLeft
                                 - barInsetRight - content.getWidth()) / 2);
                         int maxY = Math.max(0, (displayH - barInsetTop
@@ -2745,7 +2941,6 @@ public class MainActivity extends Activity implements
             lastGuideText = null;
             if (guideBar != null) guideBar.setVisibility(View.GONE);
             bringCompassToFront();
-            guideText.setVisibility(View.GONE);
             applyKeepScreenOn();
             compassView.setGuideBearing(0, false);
             mapView.setGuideTarget(0, 0, false);
@@ -2755,13 +2950,13 @@ public class MainActivity extends Activity implements
         mapView.setGuideTarget(s.lat, s.lon, true);
         if (guideBar != null) guideBar.setVisibility(View.VISIBLE);
         bringCompassToFront();
-        guideText.setVisibility(View.VISIBLE);
         applyKeepScreenOn();
         if (!hasLocation) {
-            String waiting = "Guide: " + s.name + " (waiting for GPS)   \u2715";
+            String waiting = "Guide: " + s.name + "|Waiting for GPS\u2026";
             if (!waiting.equals(lastGuideText)) {
                 lastGuideText = waiting;
-                guideText.setText(waiting);
+                guideText.setText("Guide: " + s.name);
+                guideDetailText.setText("Waiting for GPS\u2026");
             }
             compassView.setGuideBearing(0, false);
             return;
@@ -2804,14 +2999,15 @@ public class MainActivity extends Activity implements
                 turn = "  - turn left " + Math.round(-rel) + "\u00B0";
             }
         }
-        String text = arrow + " " + s.name + ": " + formatDistance(dist)
-                + ", bearing " + Math.round(bearing) + "\u00B0 "
+        String detail = arrow + " " + formatDistance(dist)
+                + " \u00B7 bearing " + Math.round(bearing) + "\u00B0 "
                 + cardinal(bearing) + turn
-                + (headingUnreliable ? " (compass unreliable)" : "")
-                + "   \u2715";
+                + (headingUnreliable ? " (compass unreliable)" : "");
+        String text = s.name + "|" + detail;
         if (!text.equals(lastGuideText)) {
             lastGuideText = text;
-            guideText.setText(text);
+            guideText.setText(s.name);
+            guideDetailText.setText(detail);
         }
     }
 

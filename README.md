@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.21, versionCode 22): **no signed AAB exists yet** and
+Play status (v1.22, versionCode 23): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,16 +31,29 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.22 remaining-UI fixes**: compass default/reset position is
+  orientation-aware (landscape/short-height it sits in the free
+  column between the top card and the zoom card, so + stays
+  tappable; rotation keeps a dragged compass at its relative
+  place), attribution lift corrected to clear the undo pill,
+  short-height layout (narrow top card, hidden detail line, undo
+  pill clear of Aa) applies in split-screen portrait too,
+  landscape top-card width subtracts side insets, guide bar shows
+  the spot name and the distance/turn directions on separate
+  lines with a real ✕ stop button (long names ellipsize alone),
+  pin labels flip clear of the zoom column and drop below the
+  pin near the map top, chip wrap uses measured text widths.
+  versionCode 23.
 - **v1.21 similar-UI fixes**: landscape layout (top card narrows
-  so the zoom/Aa card is never covered, detail line hides, map
+  so the zoom/Aa card is clear of it, detail line hides, map
   centre offsets into the visible gap so the blue dot is not
   under the top card while following/guiding; portrait centre
   unchanged), dialogs re-layout and re-clamp on rotation and
   drag inside the visible area, display-cutout insets, keyboard
   mode set before dialog show with the scroll cap based on the
   visible height, chip row wraps instead of clipping the status
-  pill, attribution pill clears the bottom bar and lifts above
-  the undo pill, pin labels flip at the right edge, coordinates
+  pill, attribution pill clears the bottom bar (lift above the
+  undo pill corrected in v1.22), pin labels flip at the right edge, coordinates
   get a 48dp tap target, crash screen uses light bar icons on
   its dark background. versionCode 22.
 - **v1.20 map boundary fix**: the map is inset inside the
@@ -154,7 +167,9 @@ Phone screenshots for the listing are still needed. See
   (searching / fixed / no permission), heading + following chips, compass
   and zoom controls stacked on the right, bottom action bar with Center as
   the primary blue button. Still all built in code, no layout XML.
-- **Compass**: dial top-right (accelerometer + magnetometer), heading in
+- **Compass**: dial on the right side in portrait, in the free
+  column between the top card and zoom card in landscape
+  (accelerometer + magnetometer), heading in
   degrees + cardinal direction in the top panel. If it says "unreliable",
   wave the phone in a figure-8 to calibrate.
 - **GPS**: blue dot with accuracy circle and heading cone on the map.
@@ -173,7 +188,7 @@ Phone screenshots for the listing are still needed. See
   - **Save** button saves your current location with a name you can edit
   - **Long-press** anywhere on the map to save a spot at that point
   - **Spots** button lists saved spots with distance from you; tap one for
-    **Show on map / Share / Delete**
+    **Show on map / Guide me there / Edit / Share / Delete**
   - Tapping a red pin on the map opens the same options
   - Spots are stored in SharedPreferences (`SpotStore.java`), so they
     survive restarting the app.
@@ -181,7 +196,8 @@ Phone screenshots for the listing are still needed. See
   walks you back to it — an orange line on the map from the blue dot to
   the spot, an orange marker on the compass rim (walk so it sits at the
   top), and a live orange line in the top panel with an arrow, distance,
-  bearing and "turn left/right N°". Tap that orange line to stop.
+  bearing and "turn left/right N°". Tap that orange line or its
+  ✕ button to stop.
 
 ## Files
 - `MainActivity.java` — UI (built in code, no layout XML), GPS, compass sensors, spots dialogs, sharing

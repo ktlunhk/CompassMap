@@ -109,7 +109,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.21 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.22 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -119,8 +119,8 @@ public class MapView extends View {
     // projection path uses centerScreenY(), so pan / pinch /
     // long-press / pin taps stay consistent with what is drawn.
     private float centerOffsetY = 0;
-    // Attribution pill lifts above the undo pill while that is
-    // shown, so the two never overlap (v1.21).
+    // Attribution pill lifts clear above the undo pill while
+    // that is shown (v1.22: lift corrected, was 12dp short).
     private boolean attributionLifted = false;
     private ExecutorService executor;
     private File tileDir;
@@ -599,14 +599,21 @@ public class MapView extends View {
                     label = label.substring(0, 17) + "\u2026";
                 }
                 // Flip the label to the left of the pin near the
-                // right edge so the name is never clipped (v1.21).
+                // right edge / zoom column so the name is never
+                // clipped or under the zoom card, and drop it
+                // below the pin near the map top (v1.22).
                 float labelW = labelPaint.measureText(label);
                 float lx = pt[0] + dp(12);
-                if (lx + labelW > w - dp(4)) {
+                if (lx + labelW > w - dp(84)) {
                     lx = pt[0] - dp(12) - labelW;
                 }
                 if (lx < dp(4)) lx = dp(4);
+                if (lx + labelW > w - dp(4)) {
+                    lx = w - dp(4) - labelW;
+                }
                 float ly = pt[1] - dp(12);
+                if (ly < dp(16)) ly = pt[1] + dp(24);
+                if (ly > h - dp(8)) ly = h - dp(8);
                 canvas.drawText(label, lx, ly, labelHaloPaint);
                 canvas.drawText(label, lx, ly, labelPaint);
             }
@@ -674,9 +681,10 @@ public class MapView extends View {
         float attrW = attributionPaint.measureText(attribution);
         // Bottom bar top is at h-76dp: the pill (h-100..h-80)
         // clears it by 4dp. While the undo pill is shown (it spans
-        // h-140..h-84) the attribution lifts to h-148..h-128 so
-        // the two never overlap (v1.21).
-        float attrBottom = attributionLifted ? dp(128) : dp(80);
+        // h-140..h-84) the attribution lifts to h-168..h-148,
+        // 8dp clear above it (v1.22; the v1.21 lift was 12dp
+        // short and the text hid behind the undo pill).
+        float attrBottom = attributionLifted ? dp(148) : dp(80);
         RectF attrPill = new RectF(dp(12), h - attrBottom - dp(20),
                 dp(12) + attrW + dp(16), h - attrBottom);
         canvas.drawRoundRect(attrPill, dp(10), dp(10), attributionBgPaint);
