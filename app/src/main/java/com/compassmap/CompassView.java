@@ -182,9 +182,18 @@ public class CompassView extends View {
 
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-        float cx = getWidth() / 2f;
-        float cy = getHeight() / 2f;
-        float r = Math.min(cx, cy) - dp(2);
+        // Draw in 108dp design space, scaled to the actual view
+        // size, so a shrunk dial (60-84dp in narrow/short split
+        // panes, v1.23) keeps its letters, needle and degree
+        // pill proportional instead of clipping.
+        float scale = Math.min(getWidth(), getHeight()) / dp(108);
+        canvas.save();
+        canvas.translate(getWidth() / 2f, getHeight() / 2f);
+        canvas.scale(scale, scale);
+        canvas.translate(-dp(54), -dp(54));
+        float cx = dp(54);
+        float cy = dp(54);
+        float r = dp(52);
 
         canvas.drawCircle(cx, cy, r, bgPaint);
         canvas.drawCircle(cx, cy, r - dp(0.5f), ringPaint);
@@ -257,6 +266,7 @@ public class CompassView extends View {
         float baseline = pillTop + pillH / 2f
                 - (pillFontMetrics.ascent + pillFontMetrics.descent) / 2f;
         canvas.drawText(label, cx, baseline, pillTextPaint);
+        canvas.restore();
     }
 
     private void drawLetter(Canvas canvas, String s, float x, float y, Paint p) {

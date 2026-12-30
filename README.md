@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.22, versionCode 23): **no signed AAB exists yet** and
+Play status (v1.23, versionCode 24): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,22 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.23 remaining-UI fixes**: default/reset compass position
+  is scored against the actual laid-out top card, zoom card,
+  bottom bar, undo pill, attribution and blue-dot area, and a
+  default compass repositions when guiding starts/stops or
+  chips wrap (it no longer covers the guide ✕ / status pill in
+  portrait or split-screen); in narrow/short split panes with
+  no free column the dial shrinks (60-84dp, drawing scales) and
+  parks below the zoom card clear of guide text, attribution
+  and undo; top-card width leaves a real 8dp gap to the zoom
+  column with no overlap floor; guide detail is shortened and
+  may use 3 lines so the turn instruction always fits; chip
+  wrap has measured states up to one chip per row; compact
+  top card at large font / short height (detail and, in short
+  large-font layouts, coordinates hide) and the map centre
+  offset is computed from actual card bottoms at any height.
+  versionCode 24.
 - **v1.22 remaining-UI fixes**: compass default/reset position is
   orientation-aware (landscape/short-height it sits in the free
   column between the top card and the zoom card, so + stays
