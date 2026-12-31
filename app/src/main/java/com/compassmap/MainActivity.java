@@ -423,9 +423,11 @@ public class MainActivity extends Activity implements
         infoText.setTextColor(COLOR_INK);
         infoText.setSingleLine(true);
         infoText.setEllipsize(TextUtils.TruncateAt.END);
-        // 48dp tap target (tap copies coordinates), text centred
-        // in it so the card does not look bloated (v1.21).
-        infoText.setMinHeight(dp(48));
+        // Tap target (tap copies coordinates), text centred in
+        // it. 32dp (v1.26, was 48): the full-width row is easy
+        // to hit, and 48 left a wide dead gap above and below
+        // the coordinates in portrait.
+        infoText.setMinHeight(dp(32));
         infoText.setGravity(Gravity.CENTER_VERTICAL);
         infoText.setContentDescription("Current coordinates. "
                 + "Tap to copy.");
@@ -1007,7 +1009,7 @@ public class MainActivity extends Activity implements
                 if (infoText.getVisibility() != infoVis) {
                     infoText.setVisibility(infoVis);
                 }
-                int infoMin = narrowTop ? dp(28) : dp(48);
+                int infoMin = narrowTop ? dp(28) : dp(32);
                 if (infoText.getMinHeight() != infoMin) {
                     infoText.setMinHeight(infoMin);
                 }
@@ -1978,7 +1980,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.25"));
+                "Compass Map", "Version 1.26"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2021,7 +2023,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.25");
+                                    "Compass Map 1.26");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
