@@ -182,6 +182,7 @@ public class MainActivity extends Activity implements
     private SensorManager sensorManager;
     private Sensor accelSensor;
     private Sensor magneticSensor;
+    private Sensor rotationSensor;
 
     private boolean hasLocation = false;
     private double curLat = 0;
@@ -225,6 +226,10 @@ public class MainActivity extends Activity implements
 
     private final float[] gravity = new float[3];
     private final float[] geomagnetic = new float[3];
+    private final float[] rotationMatrix = new float[9];
+    private final float[] remappedMatrix = new float[9];
+    private final float[] inclinationMatrix = new float[9];
+    private final float[] orientationValues = new float[3];
     private boolean hasGravity = false;
     private boolean hasGeomagnetic = false;
     private float heading = 0;
@@ -868,6 +873,11 @@ public class MainActivity extends Activity implements
         if (sensorManager != null) {
             accelSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
             magneticSensor = sensorManager.getDefaultSensor(Sensor.TYPE_MAGNETIC_FIELD);
+            // Preferred heading source (v1.24): the fused rotation
+            // vector is steadier than raw accel+magnetic and keeps
+            // updating while the phone turns.
+            rotationSensor = sensorManager.getDefaultSensor(
+                    Sensor.TYPE_ROTATION_VECTOR);
         }
 
         if (hasLocationPermission()) {
@@ -1968,7 +1978,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.23"));
+                "Compass Map", "Version 1.24"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2011,7 +2021,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.23");
+                                    "Compass Map 1.24");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -3773,7 +3783,17 @@ public class MainActivity extends Activity implements
     // ---------- Compass sensors ----------
 
     public void onSensorChanged(SensorEvent event) {
-        if (event.sensor.getType() == Sensor.TYPE_ACCELEROMETER) {
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_ROTATION_VECTOR) {
+            // Fused orientation from the system. values[4], when
+            // present, is the estimated heading accuracy in radians
+            // (-1 = unknown); a large value means unreliable.
+            if (event.values.length >= 5 && event.values[4] >= 0) {
+                setHeadingUnreliable(event.values[4] > 0.5f);
+            }
+            SensorManager.getRotationMatrixFromVector(
+                    rotationMatrix, event.values);
+        } else if (type == Sensor.TYPE_ACCELEROMETER) {
             if (!hasGravity) {
                 // Seed with the first sample: no startup swing from 0.
                 System.arraycopy(event.values, 0, gravity, 0, 3);
@@ -3781,38 +3801,54 @@ public class MainActivity extends Activity implements
                 lowPass(event.values, gravity);
             }
             hasGravity = true;
-        } else if (event.sensor.getType() == Sensor.TYPE_MAGNETIC_FIELD) {
+            if (!hasGeomagnetic) return;
+            if (!SensorManager.getRotationMatrix(rotationMatrix,
+                    inclinationMatrix, gravity, geomagnetic)) {
+                return; // e.g. phone in free fall / interference
+            }
+        } else if (type == Sensor.TYPE_MAGNETIC_FIELD) {
             if (!hasGeomagnetic) {
                 System.arraycopy(event.values, 0, geomagnetic, 0, 3);
             } else {
                 lowPass(event.values, geomagnetic);
             }
             hasGeomagnetic = true;
+            if (!hasGravity) return;
+            if (!SensorManager.getRotationMatrix(rotationMatrix,
+                    inclinationMatrix, gravity, geomagnetic)) {
+                return;
+            }
         } else {
             return;
         }
-        if (!hasGravity || !hasGeomagnetic) return;
 
-        float[] rotation = new float[9];
-        float[] inclination = new float[9];
-        if (!SensorManager.getRotationMatrix(rotation, inclination, gravity, geomagnetic)) {
-            return; // e.g. phone in free fall / magnetic interference
-        }
-        float[] orientation = new float[3];
-        SensorManager.getOrientation(rotation, orientation);
-        float azimuth = (float) Math.toDegrees(orientation[0]);
-        azimuth = (azimuth + 360) % 360;
-
-        // Compensate for screen rotation (landscape etc.).
-        int rotationDegrees = 0;
-        WindowManager wm = (WindowManager) getSystemService(Context.WINDOW_SERVICE);
+        // Remap for the current screen rotation (landscape etc.) so
+        // azimuth is the direction the top of the screen faces.
+        int displayRotation = Surface.ROTATION_0;
+        WindowManager wm = (WindowManager) getSystemService(
+                Context.WINDOW_SERVICE);
         if (wm != null) {
-            int r = wm.getDefaultDisplay().getRotation();
-            if (r == Surface.ROTATION_90) rotationDegrees = 90;
-            else if (r == Surface.ROTATION_180) rotationDegrees = 180;
-            else if (r == Surface.ROTATION_270) rotationDegrees = 270;
+            displayRotation = wm.getDefaultDisplay().getRotation();
         }
-        azimuth = (azimuth + rotationDegrees) % 360;
+        int axisX = SensorManager.AXIS_X;
+        int axisY = SensorManager.AXIS_Y;
+        if (displayRotation == Surface.ROTATION_90) {
+            axisX = SensorManager.AXIS_Y;
+            axisY = SensorManager.AXIS_MINUS_X;
+        } else if (displayRotation == Surface.ROTATION_180) {
+            axisX = SensorManager.AXIS_MINUS_X;
+            axisY = SensorManager.AXIS_MINUS_Y;
+        } else if (displayRotation == Surface.ROTATION_270) {
+            axisX = SensorManager.AXIS_MINUS_Y;
+            axisY = SensorManager.AXIS_X;
+        }
+        if (!SensorManager.remapCoordinateSystem(
+                rotationMatrix, axisX, axisY, remappedMatrix)) {
+            return;
+        }
+        SensorManager.getOrientation(remappedMatrix, orientationValues);
+        float azimuth = (float) Math.toDegrees(orientationValues[0]);
+        azimuth = (azimuth + 360) % 360;
         // Magnetic north to true north, matching map / spot bearings.
         azimuth = (azimuth + declination + 360) % 360;
 
@@ -3850,6 +3886,20 @@ public class MainActivity extends Activity implements
         if (guideSpot >= 0) updateGuide();
     }
 
+    private void setHeadingUnreliable(boolean unreliable) {
+        if (unreliable == headingUnreliable) return;
+        headingUnreliable = unreliable;
+        lastHeadingText = null; // force the chip text to refresh
+        if (unreliable && compassText != null) {
+            compassText.setText("Heading unreliable");
+            lastHeadingText = "Heading unreliable";
+        }
+        if (guideSpot >= 0) {
+            lastGuideText = null;
+            updateGuide();
+        }
+    }
+
     private void lowPass(float[] input, float[] output) {
         float alpha = 0.15f;
         for (int i = 0; i < 3; i++) {
@@ -3865,20 +3915,8 @@ public class MainActivity extends Activity implements
 
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
         if (sensor.getType() != Sensor.TYPE_MAGNETIC_FIELD) return;
-        boolean unreliable =
-                accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE;
-        if (unreliable != headingUnreliable) {
-            headingUnreliable = unreliable;
-            lastHeadingText = null; // force the chip text to refresh
-            if (unreliable) {
-                compassText.setText("Heading unreliable");
-                lastHeadingText = "Heading unreliable";
-            }
-            if (guideSpot >= 0) {
-                lastGuideText = null;
-                updateGuide();
-            }
-        }
+        setHeadingUnreliable(
+                accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE);
     }
 
     // Amber status + dimmed blue dot when the fix (by its own
@@ -3912,13 +3950,18 @@ public class MainActivity extends Activity implements
         super.onResume();
         try {
             if (sensorManager != null) {
-                if (accelSensor != null) {
-                    sensorManager.registerListener(this, accelSensor,
+                if (rotationSensor != null) {
+                    sensorManager.registerListener(this, rotationSensor,
                             SensorManager.SENSOR_DELAY_UI);
-                }
-                if (magneticSensor != null) {
-                    sensorManager.registerListener(this, magneticSensor,
-                            SensorManager.SENSOR_DELAY_UI);
+                } else {
+                    if (accelSensor != null) {
+                        sensorManager.registerListener(this, accelSensor,
+                                SensorManager.SENSOR_DELAY_UI);
+                    }
+                    if (magneticSensor != null) {
+                        sensorManager.registerListener(this, magneticSensor,
+                                SensorManager.SENSOR_DELAY_UI);
+                    }
                 }
             }
         } catch (Throwable ignored) {

@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.23, versionCode 24): **no signed AAB exists yet** and
+Play status (v1.24, versionCode 25): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,15 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.24 compass needle fix**: the dial card is now fixed
+  upright (N at the top) and the red needle rotates to point
+  to true north as the phone turns — before, the dial rotated
+  and the needle stayed fixed pointing up, which read as a
+  stuck needle. A small fixed index mark at the top of the rim
+  shows the direction the phone faces. Heading now prefers
+  the fused rotation-vector sensor (accel+magnetic fallback),
+  remapped for screen rotation, keeping declination,
+  smoothing and the unreliable flag. versionCode 25.
 - **v1.23 remaining-UI fixes**: default/reset compass position
   is scored against the actual laid-out top card, zoom card,
   bottom bar, undo pill, attribution and blue-dot area, and a
