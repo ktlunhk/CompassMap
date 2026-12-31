@@ -424,10 +424,10 @@ public class MainActivity extends Activity implements
         infoText.setSingleLine(true);
         infoText.setEllipsize(TextUtils.TruncateAt.END);
         // Tap target (tap copies coordinates), text centred in
-        // it. 32dp (v1.26, was 48): the full-width row is easy
-        // to hit, and 48 left a wide dead gap above and below
-        // the coordinates in portrait.
-        infoText.setMinHeight(dp(32));
+        // it. 24dp (v1.27; 32 in v1.26, 48 before): the user
+        // picked the tightest row from a spacing mock. The
+        // full-width row stays easy to hit.
+        infoText.setMinHeight(dp(24));
         infoText.setGravity(Gravity.CENTER_VERTICAL);
         infoText.setContentDescription("Current coordinates. "
                 + "Tap to copy.");
@@ -973,8 +973,9 @@ public class MainActivity extends Activity implements
             // Compact/narrow top card also in split-screen portrait
             // under 660dp tall (v1.23): at 360x560 guiding the
             // full-width card bottom (~273dp) covered the top of
-            // the zoom + button. Detail line hides and the
-            // coordinates row shrinks in compact layouts; at large
+            // the zoom + button. Detail line hides in compact
+            // layouts (coordinates row is 24dp everywhere since
+            // v1.27); at large
             // font in short layouts the coordinates row hides
             // entirely so the card cannot overlap the bottom bar
             // (800x360 at 1.3x guiding + wrapped chips did).
@@ -1009,7 +1010,7 @@ public class MainActivity extends Activity implements
                 if (infoText.getVisibility() != infoVis) {
                     infoText.setVisibility(infoVis);
                 }
-                int infoMin = narrowTop ? dp(28) : dp(32);
+                int infoMin = dp(24);
                 if (infoText.getMinHeight() != infoMin) {
                     infoText.setMinHeight(infoMin);
                 }
@@ -1980,7 +1981,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.26"));
+                "Compass Map", "Version 1.27"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2023,7 +2024,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.26");
+                                    "Compass Map 1.27");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",

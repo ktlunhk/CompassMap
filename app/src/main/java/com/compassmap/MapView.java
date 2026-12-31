@@ -109,7 +109,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.26 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.27 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by

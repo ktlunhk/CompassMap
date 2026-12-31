@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.26, versionCode 27): **no signed AAB exists yet** and
+Play status (v1.27, versionCode 28): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,11 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.27 top-card spacing, tightest**: coordinates row
+  minimum height 32dp → 24dp everywhere (portrait and
+  compact/landscape, which was 28dp), picked by the user from
+  a rendered spacing mock after v1.26 still looked loose on
+  the phone. versionCode 28.
 - **v1.26 top-card spacing**: the coordinates row's minimum
   height drops from 48dp to 32dp in portrait, removing the
   wide dead gap above and below the coordinates (the text was
