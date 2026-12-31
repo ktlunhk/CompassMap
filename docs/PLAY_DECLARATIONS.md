@@ -1,6 +1,6 @@
 # Play Console declarations — suggested answers
 
-These match how Compass Map actually behaves in v1.24. Re-check them
+These match how Compass Map actually behaves in v1.25. Re-check them
 if the app changes. v1.17 notes: "Cache this area" (bulk tile
 pre-download) was removed for the OpenStreetMap tile policy — tile
 requests are only for the area being viewed, with viewed tiles

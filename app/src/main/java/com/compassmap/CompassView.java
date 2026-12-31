@@ -10,11 +10,15 @@ import android.util.AttributeSet;
 import android.view.View;
 
 // Round compass dial (v1.2 polish): white face, slate ticks, red north,
-// intercardinal letters, degree pill at the bottom. The dial card is
-// fixed upright (N at the top) and the red needle rotates to point to
-// true north as the phone turns (v1.24; before that the dial rotated
-// and the needle stayed fixed pointing up, which read as a stuck
-// needle). Heading is fed in from MainActivity.
+// intercardinal letters, degree pill at the bottom. The ticks, letters
+// and red needle all rotate together by -heading (v1.25), so the needle
+// swings to point to true north as the phone turns and the N letter
+// travels with it (facing east, needle and N point left). Letters are
+// counter-rotated to stay upright; the top index mark and degree pill
+// stay fixed. (v1.24 rotated the needle alone against a fixed dial, so
+// facing east the needle pointed at the W letter; before that the dial
+// rotated and the needle stayed fixed pointing up, which read as a
+// stuck needle.) Heading is fed in from MainActivity.
 public class CompassView extends View {
     private float heading = 0f; // degrees, 0 = north, clockwise
     private boolean hasHeading = false;
@@ -179,8 +183,9 @@ public class CompassView extends View {
 
     // Orange marker on the rim showing where the guided spot lies
     // relative to the way the phone is facing (drawn at
-    // guideBearing - heading on the fixed dial). Turn until it sits
-    // at the top index mark.
+    // guideBearing - heading, so a spot due north sits at the N
+    // letter wherever the rotating dial has carried it). Turn until
+    // it sits at the top index mark.
     public void setGuideBearing(float degrees, boolean active) {
         float normalized = normalize360(degrees);
         if (hasGuide == active
@@ -210,8 +215,14 @@ public class CompassView extends View {
         canvas.drawCircle(cx, cy, r - dp(0.5f), ringPaint);
         canvas.drawCircle(cx, cy, r - dp(34), innerRingPaint);
 
-        // Fixed dial card: ticks + cardinal / intercardinal letters,
-        // always upright with N at the top.
+        // Rotating dial: ticks + cardinal / intercardinal letters +
+        // needle all turn together by -heading, so the red needle
+        // points to true north and the N letter travels with it.
+        // Facing east (heading 90) north is to the left, so needle
+        // and N point left; facing south (180) they point down;
+        // facing west (270) they point right.
+        canvas.save();
+        canvas.rotate(-heading, cx, cy);
         for (int deg = 0; deg < 360; deg += 15) {
             boolean major = (deg % 90 == 0);
             boolean medium = (deg % 45 == 0);
@@ -234,22 +245,9 @@ public class CompassView extends View {
         drawLetter(canvas, "SW", cx - (float) d45, cy + (float) d45, mutedPaint);
         drawLetter(canvas, "NW", cx - (float) d45, cy - (float) d45, mutedPaint);
 
-        // Small fixed index mark at the top of the rim: the direction
-        // the phone faces (top of the screen), so the rotating needle
-        // can be read against it.
-        indexPath.reset();
-        indexPath.moveTo(cx, cy - r + dp(9));
-        indexPath.lineTo(cx - dp(4.5f), cy - r + dp(1.5f));
-        indexPath.lineTo(cx + dp(4.5f), cy - r + dp(1.5f));
-        indexPath.close();
-        canvas.drawPath(indexPath, indexPaint);
-
-        // Rotating needle: red end points to true north. Rotate by
-        // -heading: facing east (heading 90) north is to the left, so
-        // the needle points left; facing south (180) it points down;
-        // facing west (270) it points right.
-        canvas.save();
-        canvas.rotate(-heading, cx, cy);
+        // Needle + tail, inside the same -heading rotation as the
+        // ticks and letters: red end points to true north, under
+        // the N letter.
         needlePath.reset();
         needlePath.moveTo(cx, cy - r + dp(32));
         needlePath.lineTo(cx - dp(5.5f), cy);
@@ -264,6 +262,17 @@ public class CompassView extends View {
         tailPath.close();
         canvas.drawPath(tailPath, needleTailPaint);
         canvas.restore();
+
+        // Small fixed index mark at the top of the rim: the direction
+        // the phone faces (top of the screen), so the rotating dial
+        // can be read against it. Drawn after the rotation restore,
+        // so it never moves.
+        indexPath.reset();
+        indexPath.moveTo(cx, cy - r + dp(9));
+        indexPath.lineTo(cx - dp(4.5f), cy - r + dp(1.5f));
+        indexPath.lineTo(cx + dp(4.5f), cy - r + dp(1.5f));
+        indexPath.close();
+        canvas.drawPath(indexPath, indexPaint);
 
         if (hasGuide) {
             double rel = Math.toRadians(guideBearing - heading);
@@ -294,10 +303,16 @@ public class CompassView extends View {
         canvas.restore();
     }
 
+    // Letters ride the rotating dial but are counter-rotated by
+    // +heading around their own centre so they stay upright and
+    // readable at every heading.
     private void drawLetter(Canvas canvas, String s, float x, float y, Paint p) {
         p.getFontMetrics(letterFontMetrics);
         float baseline = y
                 - (letterFontMetrics.ascent + letterFontMetrics.descent) / 2f;
+        canvas.save();
+        canvas.rotate(heading, x, y);
         canvas.drawText(s, x, baseline, p);
+        canvas.restore();
     }
 }
