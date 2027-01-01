@@ -739,11 +739,14 @@ public class MainActivity extends Activity implements
         // Five actions since v1.28 (Tools added): single-space
         // labels so every button fits a 360dp portrait bar, and
         // makeButton ellipsizes instead of wrapping in narrow
-        // split panes. Bar height is unchanged.
+        // split panes. Bar height is unchanged. v1.29: weights
+        // rebalanced (Center 1.2, Share 1.1) with 13sp text and
+        // tighter padding/margins after "Share" truncated to
+        // "Sha..." on device in v1.28.
         recenterButton = makeButton("\u25CE Center", ID_RECENTER, true);
-        bottomBar.addView(recenterButton, buttonParams(1.3f));
+        bottomBar.addView(recenterButton, buttonParams(1.2f));
         bottomBar.addView(makeButton("\u2197 Share", ID_SHARE, false),
-                buttonParams(1.0f));
+                buttonParams(1.1f));
         bottomBar.addView(makeButton("\u2605 Save", ID_SAVE, false),
                 buttonParams(1.0f));
         bottomBar.addView(makeButton("\u2691 Spots", ID_SPOTS, false),
@@ -1390,10 +1393,13 @@ public class MainActivity extends Activity implements
         Button b = new Button(this);
         b.setText(text);
         b.setId(id);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         b.setAllCaps(false);
         b.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        b.setPadding(dp(4), 0, dp(4), 0);
+        b.setPadding(dp(2), 0, dp(2), 0);
+        // Default Button min width would distort the weight split
+        // (v1.29 bottom-bar label fix).
+        b.setMinWidth(0);
         b.setStateListAnimator(null);
         if (primary) {
             b.setTextColor(Color.WHITE);
@@ -1442,7 +1448,7 @@ public class MainActivity extends Activity implements
     private LinearLayout.LayoutParams buttonParams(float weight) {
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 0, dp(48), weight);
-        params.setMargins(dp(3), 0, dp(3), 0);
+        params.setMargins(dp(2), 0, dp(2), 0);
         return params;
     }
 
@@ -2045,7 +2051,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.28"));
+                "Compass Map", "Version 1.29"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2088,7 +2094,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.28");
+                                    "Compass Map 1.29");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",

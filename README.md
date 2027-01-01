@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.28, versionCode 29): **no signed AAB exists yet** and
+Play status (v1.29, versionCode 30): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,13 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.29 bottom-bar label fix**: in v1.28 the five-button
+  bottom bar truncated "Share" to "Sha..." on device. Weights
+  rebalanced (Center 1.3 → 1.2, Share 1.0 → 1.1), button text
+  14sp → 13sp, tighter button padding/margins, and the default
+  Button minimum width removed so it cannot distort the weight
+  split. All five labels fit a 360dp portrait bar; bar height
+  and top card unchanged. versionCode 30.
 - **v1.28 compass tools**: new Tools button opens a Compass
   tools dialog — true/magnetic north toggle (persisted; dial,
   heading chip and guide bearing labelled °T/°M; guide marker,
