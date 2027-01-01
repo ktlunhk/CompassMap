@@ -1,6 +1,6 @@
 # Play Console declarations — suggested answers
 
-These match how Compass Map actually behaves in v1.31. Re-check them
+These match how Compass Map actually behaves in v1.32. Re-check them
 if the app changes. v1.17 notes: "Cache this area" (bulk tile
 pre-download) was removed for the OpenStreetMap tile policy — tile
 requests are only for the area being viewed, with viewed tiles
@@ -8,7 +8,10 @@ cached on-device; the new About screen and keep-screen-on while
 guiding collect no data. v1.28 compass tools (true/magnetic
 north, calibration, field strength, sunrise/sunset, sun and
 Qibla markers) are computed on-device from sensors and the
-existing location; they collect and send nothing. No signed AAB exists yet and
+existing location; they collect and send nothing. v1.32 track
+recording stores GPS tracks on-device only (exported as GPX
+only when the user picks a file); no foreground service and
+no new permissions, so the declarations below are unchanged. No signed AAB exists yet and
 bundleRelease is unverified until the first Actions run; the
 privacy page is committed, not live (Pages not enabled, URL 404),
 and screenshots are still needed — see docs/PLAY_CHECKLIST.md.

@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.31, versionCode 32): **no signed AAB exists yet** and
+Play status (v1.32, versionCode 33): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,29 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.32 track recording + GPX, no-magnetometer fallback**:
+  Tools gains Record track (live points/distance/elapsed,
+  ~5 m sampling, poor-accuracy fixes skipped) with a red
+  REC pill on the main screen (tap opens Tools; top card,
+  compass and bottom bar unchanged) and a Tracks list
+  (rename, show/hide line on the map, delete with undo).
+  Tracks export/import as GPX 1.1 through the system file
+  picker, same mechanism as spot Export/Import (trkpt with
+  ele/time; import merges segments, caps at 50,000 points,
+  waypoint-only files are reported, not imported). The
+  in-progress recording is persisted on every point, so if
+  Android kills the app mid-track the points so far return
+  as a saved track on the next start; recording pauses
+  while the app is backgrounded (no foreground service, no
+  new permissions). Track stats follow the metric/imperial
+  setting. On a phone with no rotation-vector and no
+  magnetic-field sensor, heading comes from the GPS course
+  while moving (>= ~1 m/s) and holds when stationary (chip
+  says "move to update" / "(held)", accuracy dot grey,
+  Tools accuracy/field rows say there is no compass
+  sensor); true/magnetic conversion and all dial markers
+  stay correct, and phones with a magnetometer behave
+  exactly as v1.31. versionCode 33.
 - **v1.31 spot + tools improvements**: Spots list gains
   search (name/note, clear button, no-matches state) and a
   persisted Distance / Name / Date sort (display order only;

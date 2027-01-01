@@ -1,6 +1,6 @@
 # Google Play store listing — Compass Map
 
-(Texts for v1.31, versionCode 32. "Cache this area" / offline area
+(Texts for v1.32, versionCode 33. "Cache this area" / offline area
 download was removed in v1.17 for the OpenStreetMap tile policy, so
 the listing makes no offline-download claim.)
 
@@ -31,9 +31,12 @@ where you are and helps you find your way back to places you saved.
   jump straight to a place, or save it as a spot
 • Share your location or any saved spot through any app
 • Export and import your spots as a file for backup or a new phone
+• Record your GPS track and export or import it as a GPX file;
+  on a phone with no compass sensor, heading follows your GPS
+  direction of travel
 • Screen stays on while guiding you back to a spot; About screen
   shows the version, map attribution and privacy information
-• No account, no ads, no tracking. Your location and spots stay on
+• No account, no ads, no tracking. Your location, spots and tracks stay on
   your device.
 
 Map data © OpenStreetMap contributors.

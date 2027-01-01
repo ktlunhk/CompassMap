@@ -1,6 +1,6 @@
 # Google Play publishing checklist — Compass Map
 
-Project state after v1.31 (versionCode 32; v1.17 runs on the
+Project state after v1.32 (versionCode 33; v1.17 runs on the
 Samsung A37, confirmed 2026-12-21): targets API 36 (Android 16),
 original PNG icon, privacy policy / listing texts / declarations
 drafted in docs/. **No signed AAB exists yet** and `bundleRelease`

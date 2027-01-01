@@ -76,6 +76,10 @@ public class MapView extends View {
     private boolean hasHeading = false;
 
     private ArrayList<Spot> spots = new ArrayList<Spot>();
+    // Shown saved tracks + the live recording (v1.32), drawn
+    // after the night wash with the pins so they stay bright.
+    private ArrayList<Track> tracks = new ArrayList<Track>();
+    private Track recordingTrack = null;
     private int selectedIndex = -1;
     private boolean hasGuide = false;
     private double guideLat = 0;
@@ -109,7 +113,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.31 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.32 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -147,6 +151,9 @@ public class MapView extends View {
     private Paint guideCasingPaint;
     private Paint crosshairPaint;
     private Paint guideLinePaint;
+    private Paint trackPaint;
+    private Paint trackCasingPaint;
+    private Paint recordingPaint;
     // Reused heading-cone path (reset each draw, no per-frame alloc).
     private final Path conePath = new Path();
 
@@ -262,6 +269,30 @@ public class MapView extends View {
         guideCasingPaint.setStyle(Paint.Style.STROKE);
         guideCasingPaint.setStrokeWidth(dp(7));
         guideCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+
+        // Track polylines (v1.32): saved tracks violet, the
+        // live recording red, both over a white casing so the
+        // line reads on any tile colour, day or night.
+        trackCasingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        trackCasingPaint.setColor(Color.argb(200, 255, 255, 255));
+        trackCasingPaint.setStyle(Paint.Style.STROKE);
+        trackCasingPaint.setStrokeWidth(dp(6.5f));
+        trackCasingPaint.setStrokeCap(Paint.Cap.ROUND);
+        trackCasingPaint.setStrokeJoin(Paint.Join.ROUND);
+
+        trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        trackPaint.setColor(Color.rgb(124, 58, 237));
+        trackPaint.setStyle(Paint.Style.STROKE);
+        trackPaint.setStrokeWidth(dp(3.5f));
+        trackPaint.setStrokeCap(Paint.Cap.ROUND);
+        trackPaint.setStrokeJoin(Paint.Join.ROUND);
+
+        recordingPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        recordingPaint.setColor(Color.rgb(211, 47, 47));
+        recordingPaint.setStyle(Paint.Style.STROKE);
+        recordingPaint.setStrokeWidth(dp(3.5f));
+        recordingPaint.setStrokeCap(Paint.Cap.ROUND);
+        recordingPaint.setStrokeJoin(Paint.Join.ROUND);
 
         scaleDetector = new ScaleGestureDetector(ctx,
                 new ScaleGestureDetector.SimpleOnScaleGestureListener() {
@@ -466,6 +497,16 @@ public class MapView extends View {
         invalidate();
     }
 
+    // Shown saved tracks and the in-progress recording (null
+    // when not recording). The list is copied; point lists are
+    // read live so a growing recording redraws as it extends.
+    public void setTracks(ArrayList<Track> shown, Track recording) {
+        tracks = shown == null
+                ? new ArrayList<Track>() : new ArrayList<Track>(shown);
+        recordingTrack = recording;
+        invalidate();
+    }
+
     public void setSpots(ArrayList<Spot> list, int selected) {
         spots = list;
         selectedIndex = selected;
@@ -618,6 +659,17 @@ public class MapView extends View {
 
         float[] pt = new float[2];
 
+        // Track polylines (v1.32), under the pins and guide
+        // line but over the night wash.
+        for (int i = 0; i < tracks.size(); i++) {
+            drawTrack(canvas, tracks.get(i), tz, scale, cx, cy,
+                    trackPaint);
+        }
+        if (recordingTrack != null) {
+            drawTrack(canvas, recordingTrack, tz, scale, cx, cy,
+                    recordingPaint);
+        }
+
         // Saved spot pins. Hidden spots (v1.30) draw no pin or
         // label and take no taps, except the guided spot: guiding
         // must never target an invisible pin.
@@ -737,6 +789,56 @@ public class MapView extends View {
         canvas.drawRoundRect(attrPill, dp(10), dp(10), attributionBgPaint);
         canvas.drawText(attribution, dp(20), h - attrBottom - dp(6),
                 attributionPaint);
+    }
+
+    // One track polyline with a white casing and start/end
+    // dots. Long tracks are decimated to ~4000 drawn points
+    // and near-duplicate screen points skipped, so a 50k-point
+    // import still draws in one frame budget.
+    private void drawTrack(Canvas canvas, Track track, int tz,
+                           double scale, double cx, double cy,
+                           Paint paint) {
+        if (track == null || track.points.size() < 2) return;
+        int n = track.points.size();
+        int step = n > 4000 ? (n + 3999) / 4000 : 1;
+        Path path = new Path();
+        float[] pt = new float[2];
+        float lastX = 0;
+        float lastY = 0;
+        boolean started = false;
+        float startX = 0;
+        float startY = 0;
+        for (int i = 0; i < n; i += step) {
+            Track.Point p = track.points.get(i);
+            latLonToScreen(p.lat, p.lon, tz, scale, cx, cy, pt);
+            if (!started) {
+                path.moveTo(pt[0], pt[1]);
+                startX = pt[0];
+                startY = pt[1];
+                started = true;
+            } else {
+                float dx = pt[0] - lastX;
+                float dy = pt[1] - lastY;
+                if (dx * dx + dy * dy < 4f && i + step < n) {
+                    continue; // under 2px from the last drawn point
+                }
+                path.lineTo(pt[0], pt[1]);
+            }
+            lastX = pt[0];
+            lastY = pt[1];
+        }
+        // Always end exactly at the final point.
+        Track.Point end = track.points.get(n - 1);
+        latLonToScreen(end.lat, end.lon, tz, scale, cx, cy, pt);
+        if (pt[0] != lastX || pt[1] != lastY) {
+            path.lineTo(pt[0], pt[1]);
+        }
+        canvas.drawPath(path, trackCasingPaint);
+        canvas.drawPath(path, paint);
+        canvas.drawCircle(startX, startY, dp(4.5f), whitePaint);
+        canvas.drawCircle(startX, startY, dp(3f), paint);
+        canvas.drawCircle(pt[0], pt[1], dp(4.5f), whitePaint);
+        canvas.drawCircle(pt[0], pt[1], dp(3f), paint);
     }
 
     private void drawPin(Canvas canvas, float x, float y,

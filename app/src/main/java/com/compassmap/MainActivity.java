@@ -76,6 +76,8 @@ import java.util.regex.Pattern;
 //  - Share current location, save spots (current place or long-press the
 //    map), then show / share / delete them from the Spots list
 // Plain Java, no AndroidX, no lambdas. minSdk 21, targetSdk 36
+// v1.32: track recording + GPX export/import, GPS-course
+// heading fallback when there is no magnetometer.
 // v1.31: spot sort/search/pin colours/notes, open in maps
 // app, metric/imperial units, decimal/DMS coordinates,
 // target bearing lock, night/red theme.
@@ -93,6 +95,8 @@ public class MainActivity extends Activity implements
     private static final int REQ_LOCATION = 1001;
     private static final int REQ_EXPORT_SPOTS = 1002;
     private static final int REQ_IMPORT_SPOTS = 1003;
+    private static final int REQ_EXPORT_GPX = 1004;
+    private static final int REQ_IMPORT_GPX = 1005;
     private static final int ID_RECENTER = 1;
     private static final int ID_ZOOM_IN = 2;
     private static final int ID_ZOOM_OUT = 3;
@@ -121,6 +125,10 @@ public class MainActivity extends Activity implements
     private Button screenButton;
     private LinearLayout undoBar;
     private TextView undoText;
+    // Recording indicator pill (v1.32), bottom-left above the
+    // bottom bar; shifts up while the undo pill is shown.
+    private TextView recordPill;
+    private FrameLayout.LayoutParams recordParams;
     private TextView statusPill;
     private TextView detailText;
     private TextView followChip;
@@ -443,6 +451,10 @@ public class MainActivity extends Activity implements
     private TextView toolsQiblaSubText = null;
     private TextView toolsTargetText = null;
     private TextView toolsTargetPill = null;
+    private TextView toolsRecordText = null;
+    private TextView toolsRecordPill = null;
+    private TextView toolsRecordTitle = null;
+    private TextView toolsTracksText = null;
     private Dialog calibDialog = null;
     private TextView calibStatusText = null;
     private String lastToolsFieldText = null;
@@ -451,6 +463,34 @@ public class MainActivity extends Activity implements
     private ArrayList<Spot> spots = new ArrayList<Spot>();
     private int selectedSpot = -1;
     private int guideSpot = -1; // spot being guided to, -1 = none
+
+    // Track recording (v1.32). The live recording is kept out
+    // of the saved list until stopped; every accepted point is
+    // persisted so a killed app restores it as a saved track.
+    private ArrayList<Track> tracks = new ArrayList<Track>();
+    private boolean recording = false;
+    private Track recordingTrack = null;
+    private Track deletedTrack = null;
+    private int deletedTrackIndex = -1;
+    private Track pendingGpxExport = null;
+    private final Handler recordHandler =
+            new Handler(Looper.getMainLooper());
+    private final Runnable recordTickRunnable = new Runnable() {
+        public void run() {
+            if (!recording) return;
+            refreshRecordPill();
+            updateToolsLiveRows();
+            recordHandler.postDelayed(this, 1000);
+        }
+    };
+
+    // No-magnetometer fallback (v1.32): no rotation-vector and
+    // no magnetic-field sensor means heading comes from the
+    // GPS course while moving and holds when stationary.
+    // Devices with either sensor never enter this mode, so
+    // their behaviour is exactly v1.31.
+    private boolean gpsCourseMode = false;
+    private boolean courseHeld = false;
 
     // ---------- UI ----------
 
@@ -949,8 +989,9 @@ public class MainActivity extends Activity implements
         bottomBar.addView(makeButton("\u2691 Spots", ID_SPOTS, false),
                 buttonParams(1.0f));
         Button toolsButton = makeButton("\u2726 Tools", ID_TOOLS, false);
-        toolsButton.setContentDescription("Compass tools: north mode, "
-                + "accuracy, calibration, markers, units, night");
+        toolsButton.setContentDescription("Compass tools: track "
+                + "recording, north mode, accuracy, calibration, "
+                + "markers, units, night");
         bottomBar.addView(toolsButton, buttonParams(1.0f));
 
         final FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
@@ -988,10 +1029,14 @@ public class MainActivity extends Activity implements
         undoButton.setMinHeight(dp(48));
         undoButton.setBackground(buttonBg(Color.TRANSPARENT,
                 surfacePressedColor(), 999));
-        undoButton.setContentDescription("Undo delete spot");
+        undoButton.setContentDescription("Undo delete");
         undoButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                undoDeleteSpot();
+                if (deletedTrack != null) {
+                    undoDeleteTrack();
+                } else {
+                    undoDeleteSpot();
+                }
             }
         });
         undoBar.addView(undoButton, new LinearLayout.LayoutParams(
@@ -1003,6 +1048,40 @@ public class MainActivity extends Activity implements
         undoParams.gravity = Gravity.BOTTOM;
         undoParams.setMargins(dp(12), 0, dp(12), dp(84));
         root.addView(undoBar, undoParams);
+
+        // Recording indicator (v1.32): red-dot pill bottom-left,
+        // in the undo pill's slot (bottom margin 84dp, clear of
+        // the bottom bar); while the undo pill shows it shifts
+        // up to 176dp so the two never overlap, and the map
+        // attribution lifts clear of both. Tap opens Tools,
+        // where recording is stopped. The top card, compass
+        // and bottom bar are untouched.
+        recordPill = new TextView(this);
+        recordPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        recordPill.setTypeface(Typeface.DEFAULT_BOLD);
+        recordPill.setTextColor(Color.WHITE);
+        recordPill.setSingleLine(true);
+        recordPill.setEllipsize(TextUtils.TruncateAt.END);
+        recordPill.setPadding(dp(13), dp(8), dp(13), dp(8));
+        recordPill.setElevation(dp(12));
+        recordPill.setBackground(roundedBg(
+                nightTheme ? Color.rgb(74, 21, 18)
+                        : Color.rgb(153, 27, 27), 999,
+                nightTheme ? strokeColor() : 0));
+        recordPill.setVisibility(View.GONE);
+        recordPill.setContentDescription(
+                "Recording track. Tap for track controls.");
+        recordPill.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showToolsDialog();
+            }
+        });
+        recordParams = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT);
+        recordParams.gravity = Gravity.BOTTOM | Gravity.LEFT;
+        recordParams.setMargins(dp(12), 0, dp(12), dp(84));
+        root.addView(recordPill, recordParams);
 
         // Compass added before bottom bar / undo pill: restack so
         // it is the topmost child as well as the highest elevation.
@@ -1071,6 +1150,8 @@ public class MainActivity extends Activity implements
                         int newLeft = dp(12) + left;
                         int newRight = dp(12) + right;
                         int newUndoBottom = dp(84) + bottom;
+                        int newRecordBottom = dp(recordPillBottomDp())
+                                + bottom;
                         if (mapParams.leftMargin != left
                                 || mapParams.topMargin != top
                                 || mapParams.rightMargin != right
@@ -1080,6 +1161,9 @@ public class MainActivity extends Activity implements
                                 || topParams.rightMargin != newRight
                                 || bottomParams.bottomMargin != newBottom
                                 || undoParams.bottomMargin != newUndoBottom
+                                || recordParams.leftMargin != newLeft
+                                || recordParams.bottomMargin
+                                        != newRecordBottom
                                 || zoomParams.rightMargin != newRight) {
                             mapParams.setMargins(left, top, right, bottom);
                             topParams.setMargins(newLeft, newTop,
@@ -1089,6 +1173,8 @@ public class MainActivity extends Activity implements
                                     newRight, newBottom);
                             undoParams.setMargins(newLeft, 0,
                                     newRight, newUndoBottom);
+                            recordParams.setMargins(newLeft, 0,
+                                    newRight, newRecordBottom);
                             root.requestLayout();
                         }
                         bringCompassToFront();
@@ -1102,6 +1188,23 @@ public class MainActivity extends Activity implements
 
         spots = SpotStore.load(this);
         refreshMapSpots();
+        tracks = TrackStore.load(this);
+        // An interrupted recording (app killed mid-track) comes
+        // back as a saved track with the points recorded so
+        // far (v1.32); a lone point is discarded.
+        Track interrupted = TrackStore.loadRecording(this);
+        if (interrupted != null) {
+            TrackStore.clearRecording(this);
+            if (interrupted.points.size() >= 2) {
+                interrupted.shown = true;
+                tracks.add(interrupted);
+                TrackStore.save(this, tracks);
+                toast("Recovered recorded track: "
+                        + interrupted.name + " ("
+                        + interrupted.points.size() + " points).");
+            }
+        }
+        refreshMapTracks();
 
         // Prefs were loaded before the UI was built (v1.31);
         // apply them to the views now.
@@ -1125,6 +1228,19 @@ public class MainActivity extends Activity implements
             // updating while the phone turns.
             rotationSensor = sensorManager.getDefaultSensor(
                     Sensor.TYPE_ROTATION_VECTOR);
+        }
+        // No rotation vector and no magnetometer: heading can
+        // only come from the GPS course (v1.32 fallback).
+        gpsCourseMode = rotationSensor == null
+                && magneticSensor == null;
+        if (gpsCourseMode) {
+            // Longer chip text ("move to update" / "(held)")
+            // needs a wider cap; chip wrap then moves the
+            // other chips down instead of ellipsizing it.
+            compassText.setMaxWidth(dp(200));
+            compassView.setAccuracyState(-1); // grey dot
+            lastHeadingText = null;
+            updateHeadingDisplay();
         }
 
         if (hasLocationPermission()) {
@@ -1287,6 +1403,12 @@ public class MainActivity extends Activity implements
             undoBar.setBackground(roundedBg(undoBgColor(), 999,
                     nightTheme ? strokeColor() : 0));
         }
+        if (recordPill != null) {
+            recordPill.setBackground(roundedBg(
+                    nightTheme ? Color.rgb(74, 21, 18)
+                            : Color.rgb(153, 27, 27), 999,
+                    nightTheme ? strokeColor() : 0));
+        }
         if (undoButton != null) {
             undoButton.setTextColor(undoActionColor());
             undoButton.setBackground(buttonBg(Color.TRANSPARENT,
@@ -1358,6 +1480,9 @@ public class MainActivity extends Activity implements
     // Re-run the location readout after a units / coordinate
     // format change, without moving the map.
     private void refreshLocationReadout() {
+        // Track stats follow the units setting too (v1.32).
+        refreshRecordPill();
+        updateToolsLiveRows();
         if (lastLocation != null && hasLocation) {
             applyLocation(lastLocation, lastKnownOnly);
         }
@@ -1553,7 +1678,7 @@ public class MainActivity extends Activity implements
             cardW = rootW - barInsetLeft - barInsetRight - dp(24);
         }
         float innerW = cardW - dp(32); // card padding
-        float headingW = Math.min(dp(150),
+        float headingW = Math.min(dp(gpsCourseMode ? 200 : 150),
                 chipTextWidth(compassText) + dp(20));
         float followW = chipTextWidth(followChip) + dp(20);
         float statusW = chipTextWidth(statusPill) + dp(18);
@@ -2389,6 +2514,17 @@ public class MainActivity extends Activity implements
                         + "or DMS coordinates, a target bearing "
                         + "lock (magenta triangle on the dial), "
                         + "and a dark-red night theme.",
+                "In Tools, Record track saves your GPS path; "
+                        + "the red pill shows time and distance, "
+                        + "and Tracks lists saved tracks to show "
+                        + "on the map or export/import as GPX. "
+                        + "Recording pauses while the app is in "
+                        + "the background or closed; points "
+                        + "recorded so far are kept.",
+                "On a phone with no compass sensor, heading "
+                        + "comes from your GPS direction of travel "
+                        + "while you move and holds when you stop "
+                        + "(move to update).",
                 "In Spots, search by name or note, and sort by "
                         + "distance, name or date. Export / Import "
                         + "backs up your saved spots.",
@@ -2437,12 +2573,13 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", chipBgColor(), accentColor(),
-                "Compass Map", "Version 1.31"));
+                "Compass Map", "Version 1.32"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
-                "Saved spots are stored only on this device, unless "
-                        + "you export or share them yourself.",
+                "Saved spots and recorded tracks are stored only "
+                        + "on this device, unless you export or "
+                        + "share them yourself.",
                 "Map tiles come from OpenStreetMap, so tile requests "
                         + "go to OpenStreetMap servers like any map app.",
                 "Map data \u00A9 OpenStreetMap contributors.",
@@ -2480,7 +2617,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.31");
+                                    "Compass Map 1.32");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -2589,6 +2726,9 @@ public class MainActivity extends Activity implements
     }
 
     private String fieldText() {
+        if (gpsCourseMode) {
+            return "No magnetometer on this device";
+        }
         if (!hasFieldStrength) return "No magnetometer reading";
         return Math.round(fieldStrengthUt) + " \u00B5T"
                 + (fieldInterference()
@@ -2608,8 +2748,40 @@ public class MainActivity extends Activity implements
         if (!toolsOpen && !calibOpen) return;
         int state = compassAccuracyState();
         if (toolsOpen) {
+            if (toolsRecordText != null) {
+                String text = recording
+                        ? recordStatsText()
+                        : "Save your GPS path, export as GPX";
+                if (!text.equals(toolsRecordText.getText())) {
+                    toolsRecordText.setText(text);
+                }
+                if (toolsRecordTitle != null) {
+                    String title = recording
+                            ? "Stop recording" : "Record track";
+                    if (!title.equals(toolsRecordTitle.getText())) {
+                        toolsRecordTitle.setText(title);
+                    }
+                }
+                if (toolsRecordPill != null) {
+                    styleValuePill(toolsRecordPill,
+                            recording ? "\u25CF REC" : "Off",
+                            recording);
+                }
+            }
+            if (toolsTracksText != null) {
+                String text = tracks.isEmpty()
+                        ? "No tracks yet \u2022 tap to import GPX"
+                        : tracks.size() + " saved \u2022 tap to "
+                                + "show, export or import GPX";
+                if (!text.equals(toolsTracksText.getText())) {
+                    toolsTracksText.setText(text);
+                }
+            }
             if (toolsAccuracyText != null) {
-                String hint = state >= 3
+                String hint = gpsCourseMode
+                        ? "No compass sensor \u2014 heading from "
+                                + "GPS course while moving"
+                        : state >= 3
                         ? "High \u2014 reading should be trustworthy"
                         : accuracyLabel(state)
                                 + " \u2014 tap to calibrate";
@@ -2818,7 +2990,7 @@ public class MainActivity extends Activity implements
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("\u2726", chipBgColor(), accentColor(),
                 "Compass tools",
-                "North, accuracy, markers, units, night"));
+                "Tracks, north, accuracy, markers, units, night"));
 
         // True / magnetic segmented control.
         LinearLayout northRow = new LinearLayout(this);
@@ -2883,6 +3055,43 @@ public class MainActivity extends Activity implements
         declParams.leftMargin = dp(4);
         declParams.rightMargin = dp(4);
         card.addView(toolsDeclinationText, declParams);
+
+        // Track recording (v1.32): toggle row with live stats,
+        // then the saved-tracks list (show/hide, GPX in/out).
+        toolsRecordPill = makeValuePill("Off", false);
+        TextView[] recordRefs = new TextView[2];
+        LinearLayout recordRow = makeToolsRow("\u25CF",
+                dangerBgColor(), dangerIconFgColor(),
+                "Record track", "", toolsRecordPill, recordRefs);
+        toolsRecordTitle = recordRefs[0];
+        toolsRecordText = recordRefs[1];
+        recordRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (recording) {
+                    stopRecording();
+                } else {
+                    startRecording();
+                }
+                updateToolsLiveRows();
+            }
+        });
+        card.addView(recordRow);
+
+        TextView tracksChevron = new TextView(this);
+        tracksChevron.setText("\u203A");
+        tracksChevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        tracksChevron.setTextColor(hintColor());
+        TextView[] tracksRefs = new TextView[2];
+        LinearLayout tracksRow = makeToolsRow("\u223F",
+                chipBgColor(), accentColor(), "Tracks", "",
+                tracksChevron, tracksRefs);
+        toolsTracksText = tracksRefs[1];
+        tracksRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showTracksDialog();
+            }
+        });
+        card.addView(tracksRow);
 
         // Accuracy row: tap opens the calibration guide.
         TextView chevron = new TextView(this);
@@ -3187,6 +3396,12 @@ public class MainActivity extends Activity implements
     // live accuracy / field readout, so the user can watch it
     // improve. Opened only by the user, never auto-popped.
     private void showCalibrationDialog() {
+        if (gpsCourseMode) {
+            toast("No compass sensor on this device to "
+                    + "calibrate. Heading comes from GPS course "
+                    + "while you move.");
+            return;
+        }
         final Dialog dialog = createDialog();
         calibDialog = dialog;
         lastCalibStatusText = null;
@@ -4770,6 +4985,8 @@ public class MainActivity extends Activity implements
                     public void onClick(View v) {
                         deletedSpot = s;
                         deletedIndex = index;
+                        deletedTrack = null;
+                        deletedTrackIndex = -1;
                         deletedWasGuide = guideSpot == index;
                         deletedWasSelected = selectedSpot == index;
                         spots.remove(index);
@@ -4798,7 +5015,8 @@ public class MainActivity extends Activity implements
         }
         undoText.setText(text);
         undoBar.setVisibility(View.VISIBLE);
-        if (mapView != null) mapView.setAttributionLifted(true);
+        updateAttributionLift();
+        layoutRecordPill();
         undoBar.bringToFront();
         bringCompassToFront();
         undoHandler.removeCallbacks(undoHideRunnable);
@@ -4807,11 +5025,49 @@ public class MainActivity extends Activity implements
 
     private void hideUndoBar() {
         if (undoBar != null) undoBar.setVisibility(View.GONE);
-        if (mapView != null) mapView.setAttributionLifted(false);
+        updateAttributionLift();
+        layoutRecordPill();
         deletedSpot = null;
         deletedIndex = -1;
         deletedWasGuide = false;
         deletedWasSelected = false;
+        deletedTrack = null;
+        deletedTrackIndex = -1;
+    }
+
+    // Attribution lifts clear of the undo pill and of the
+    // recording pill, whichever are showing (v1.32).
+    private void updateAttributionLift() {
+        if (mapView == null) return;
+        boolean lift = recording
+                || (undoBar != null
+                        && undoBar.getVisibility() == View.VISIBLE);
+        mapView.setAttributionLifted(lift);
+    }
+
+    // Recording pill bottom offset: the undo slot normally,
+    // above the undo pill + lifted attribution while undo
+    // shows, so the left column never overlaps (v1.32).
+    private int recordPillBottomDp() {
+        boolean undoShowing = undoBar != null
+                && undoBar.getVisibility() == View.VISIBLE;
+        return undoShowing ? 176 : 84;
+    }
+
+    private void layoutRecordPill() {
+        if (recordPill == null || recordParams == null) return;
+        int bottom = dp(recordPillBottomDp()) + barInsetBottom;
+        int left = dp(12) + barInsetLeft;
+        if (recordParams.bottomMargin != bottom
+                || recordParams.leftMargin != left) {
+            recordParams.setMargins(left, 0,
+                    dp(12) + barInsetRight, bottom);
+            recordPill.setLayoutParams(recordParams);
+        }
+        if (recordPill.getVisibility() == View.VISIBLE) {
+            recordPill.bringToFront();
+            bringCompassToFront();
+        }
     }
 
     private void undoDeleteSpot() {
@@ -4844,6 +5100,693 @@ public class MainActivity extends Activity implements
 
     private void refreshMapSpots() {
         mapView.setSpots(spots, selectedSpot);
+    }
+
+    // ---------- Track recording + GPX (v1.32) ----------
+
+    private String defaultTrackName(long time) {
+        SimpleDateFormat fmt = new SimpleDateFormat(
+                "yyyy-MM-dd HH:mm", Locale.US);
+        return "Track " + fmt.format(new Date(time));
+    }
+
+    private String formatDuration(long millis) {
+        long seconds = millis / 1000;
+        long h = seconds / 3600;
+        long m = (seconds % 3600) / 60;
+        long sec = seconds % 60;
+        if (h > 0) {
+            return String.format(Locale.US, "%d:%02d:%02d",
+                    h, m, sec);
+        }
+        return String.format(Locale.US, "%d:%02d", m, sec);
+    }
+
+    // Live stats line for the Tools row: points, distance
+    // (units-aware), elapsed. Elapsed runs from the start
+    // time so a stationary pause still counts.
+    private String recordStatsText() {
+        if (recordingTrack == null) return "";
+        long elapsed = System.currentTimeMillis()
+                - recordingTrack.startTime;
+        if (elapsed < 0) elapsed = 0;
+        return recordingTrack.points.size() + " points \u2022 "
+                + formatDistanceShort(
+                        recordingTrack.distanceMetres())
+                + " \u2022 " + formatDuration(elapsed);
+    }
+
+    private void refreshRecordPill() {
+        if (recordPill == null) return;
+        if (!recording || recordingTrack == null) {
+            recordPill.setVisibility(View.GONE);
+            updateAttributionLift();
+            layoutRecordPill();
+            return;
+        }
+        long elapsed = System.currentTimeMillis()
+                - recordingTrack.startTime;
+        if (elapsed < 0) elapsed = 0;
+        recordPill.setText("\u25CF REC "
+                + formatDuration(elapsed) + " \u2022 "
+                + formatDistanceShort(
+                        recordingTrack.distanceMetres()));
+        recordPill.setVisibility(View.VISIBLE);
+        updateAttributionLift();
+        layoutRecordPill();
+    }
+
+    private void refreshMapTracks() {
+        if (mapView == null) return;
+        ArrayList<Track> shown = new ArrayList<Track>();
+        for (int i = 0; i < tracks.size(); i++) {
+            if (tracks.get(i).shown) shown.add(tracks.get(i));
+        }
+        mapView.setTracks(shown, recording ? recordingTrack : null);
+    }
+
+    private void startRecording() {
+        if (recording) return;
+        if (!hasLocationPermission()) {
+            toast("Location permission is needed to record.");
+            return;
+        }
+        long now = System.currentTimeMillis();
+        recordingTrack = new Track(defaultTrackName(now), now);
+        recording = true;
+        TrackStore.saveRecording(this, recordingTrack);
+        // Seed with the current fix when it is fresh, so the
+        // track starts where the user pressed record.
+        if (hasLocation && !lastKnownOnly && lastLocation != null) {
+            maybeRecordPoint(lastLocation, true);
+        }
+        refreshMapTracks();
+        refreshRecordPill();
+        if (!locationUpdatesActive) startLocationUpdates();
+        refreshLocationRate(); // fast rate while recording
+        recordHandler.removeCallbacks(recordTickRunnable);
+        recordHandler.postDelayed(recordTickRunnable, 1000);
+        toast("Recording track. Tap the red pill for controls.");
+    }
+
+    private void stopRecording() {
+        if (!recording) return;
+        recording = false;
+        recordHandler.removeCallbacks(recordTickRunnable);
+        Track finished = recordingTrack;
+        recordingTrack = null;
+        TrackStore.clearRecording(this);
+        if (finished == null || finished.points.size() < 2) {
+            refreshMapTracks();
+            refreshRecordPill();
+            refreshLocationRate();
+            toast("Recording discarded: not enough GPS points.");
+            return;
+        }
+        finished.shown = true;
+        tracks.add(finished);
+        TrackStore.save(this, tracks);
+        refreshMapTracks();
+        refreshRecordPill();
+        refreshLocationRate();
+        toast("Track saved: " + finished.name + " \u2022 "
+                + formatDistanceShort(finished.distanceMetres())
+                + " \u2022 "
+                + formatDuration(finished.durationMillis()) + ".");
+    }
+
+    // Sampler: called for every fresh fix while recording.
+    // Poor-accuracy fixes are skipped and points must be at
+    // least ~5 m from the last one, so a stationary phone
+    // does not draw a jitter scribble.
+    private void maybeRecordPoint(Location location, boolean force) {
+        if (!recording || recordingTrack == null
+                || location == null) {
+            return;
+        }
+        if (location.hasAccuracy()
+                && location.getAccuracy() > 50f) {
+            return;
+        }
+        long time = location.getTime();
+        if (time <= 0) time = System.currentTimeMillis();
+        int n = recordingTrack.points.size();
+        if (n > 0 && !force) {
+            Track.Point last = recordingTrack.points.get(n - 1);
+            double dist = distanceMetres(last.lat, last.lon,
+                    location.getLatitude(), location.getLongitude());
+            if (dist < 5.0) return;
+            if (time - last.time < 1000) return;
+        }
+        double ele = location.hasAltitude()
+                ? location.getAltitude() : Double.NaN;
+        recordingTrack.points.add(new Track.Point(
+                location.getLatitude(), location.getLongitude(),
+                ele, time));
+        TrackStore.saveRecording(this, recordingTrack);
+        refreshMapTracks();
+        refreshRecordPill();
+        updateToolsLiveRows();
+        if (recordingTrack.points.size() >= Gpx.MAX_POINTS) {
+            toast("Track point limit reached; recording stopped.");
+            stopRecording();
+        }
+    }
+
+    private String trackSubtitle(Track track) {
+        SimpleDateFormat fmt = new SimpleDateFormat(
+                "yyyy-MM-dd HH:mm", Locale.US);
+        StringBuilder sb = new StringBuilder();
+        if (track.startTime > 0) {
+            sb.append(fmt.format(new Date(track.startTime)));
+            sb.append(" \u2022 ");
+        }
+        sb.append(formatDistanceShort(track.distanceMetres()));
+        sb.append(" \u2022 ")
+                .append(formatDuration(track.durationMillis()));
+        sb.append(" \u2022 ").append(track.points.size())
+                .append(" points");
+        if (!track.shown) sb.append(" \u2022 hidden");
+        return sb.toString();
+    }
+
+    private void showTracksDialog() {
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout titleColumn = new LinearLayout(this);
+        titleColumn.setOrientation(LinearLayout.VERTICAL);
+        titleColumn.addView(dialogTitle("Tracks"));
+        titleColumn.addView(dialogSubtitle(tracks.isEmpty()
+                ? "Record a track in Tools, or import a GPX file."
+                : "Tap a track for options; Hide takes its "
+                        + "line off the map."));
+        header.addView(titleColumn, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(makeChip(String.valueOf(tracks.size())));
+        card.addView(header);
+
+        final LinearLayout tracksList = new LinearLayout(this);
+        tracksList.setOrientation(LinearLayout.VERTICAL);
+        tracksList.setPadding(0, dp(4), 0, dp(2));
+
+        final Button hideAllButton = makeDialogButton("Hide all",
+                surfaceColor(), surfacePressedColor(), inkColor(),
+                null);
+        hideAllButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (tracks.isEmpty()) return;
+                boolean anyShown = false;
+                for (int i = 0; i < tracks.size(); i++) {
+                    if (tracks.get(i).shown) anyShown = true;
+                }
+                for (int i = 0; i < tracks.size(); i++) {
+                    tracks.get(i).shown = !anyShown;
+                }
+                TrackStore.save(MainActivity.this, tracks);
+                refreshMapTracks();
+                fillTracksList(dialog, tracksList, hideAllButton);
+            }
+        });
+        Button importButton = makeDialogButton("Import GPX",
+                surfaceColor(), surfacePressedColor(), inkColor(),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                        importGpx();
+                    }
+                });
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams topRowParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        topRowParams.topMargin = dp(18);
+        topRow.setLayoutParams(topRowParams);
+        LinearLayout.LayoutParams importParams =
+                new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        importParams.rightMargin = dp(5);
+        topRow.addView(importButton, importParams);
+        LinearLayout.LayoutParams hideAllParams =
+                new LinearLayout.LayoutParams(0,
+                        LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        hideAllParams.leftMargin = dp(5);
+        topRow.addView(hideAllButton, hideAllParams);
+        card.addView(topRow);
+
+        if (tracks.isEmpty()) {
+            hideAllButton.setEnabled(false);
+            hideAllButton.setAlpha(0.45f);
+            LinearLayout empty = new LinearLayout(this);
+            empty.setOrientation(LinearLayout.VERTICAL);
+            empty.setGravity(Gravity.CENTER_HORIZONTAL);
+            LinearLayout.LayoutParams emptyParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            emptyParams.topMargin = dp(22);
+            emptyParams.bottomMargin = dp(6);
+            empty.addView(makeIconCircle("\u223F", chipBgColor(),
+                    accentColor(), 56));
+            TextView emptyTitle = dialogTitle("No tracks yet");
+            LinearLayout.LayoutParams emptyTitleParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            emptyTitleParams.topMargin = dp(12);
+            empty.addView(emptyTitle, emptyTitleParams);
+            TextView emptySub = new TextView(this);
+            emptySub.setText("Tap Record track in Tools to save "
+                    + "your path,\nor import a GPX file above.");
+            emptySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+            emptySub.setTextColor(mutedColor());
+            emptySub.setGravity(Gravity.CENTER);
+            LinearLayout.LayoutParams emptySubParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            emptySubParams.topMargin = dp(5);
+            empty.addView(emptySub, emptySubParams);
+            card.addView(empty, emptyParams);
+        } else {
+            fillTracksList(dialog, tracksList, hideAllButton);
+            ScrollView scroll = new ScrollView(this);
+            keepOwnTouches(scroll);
+            scroll.setVerticalScrollBarEnabled(false);
+            scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            scroll.addView(tracksList);
+            LinearLayout.LayoutParams scrollParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            tracks.size() > 4 ? dp(340)
+                                    : LinearLayout.LayoutParams
+                                            .WRAP_CONTENT);
+            scrollParams.topMargin = dp(8);
+            card.addView(scroll, scrollParams);
+        }
+
+        Button close = makeDialogButton("Close",
+                accentColor(), accentDarkColor(), Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        LinearLayout.LayoutParams closeParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        closeParams.topMargin = dp(16);
+        card.addView(close, closeParams);
+        showDialog(dialog, card);
+    }
+
+    // (Re)build the track rows in place, newest first.
+    private void fillTracksList(final Dialog dialog,
+                                final LinearLayout list,
+                                final Button hideAllButton) {
+        list.removeAllViews();
+        boolean anyShown = false;
+        for (int i = 0; i < tracks.size(); i++) {
+            if (tracks.get(i).shown) anyShown = true;
+        }
+        hideAllButton.setText(anyShown ? "Hide all" : "Show all");
+        hideAllButton.setContentDescription(anyShown
+                ? "Hide all track lines" : "Show all track lines");
+        hideAllButton.setEnabled(!tracks.isEmpty());
+        hideAllButton.setAlpha(tracks.isEmpty() ? 0.45f : 1f);
+        for (int i = tracks.size() - 1; i >= 0; i--) {
+            final int index = i;
+            final Track track = tracks.get(i);
+            LinearLayout row = makeActionRow("\u223F",
+                    track.shown ? chipBgColor() : strokeColor(),
+                    track.shown ? accentColor() : mutedColor(),
+                    track.name, trackSubtitle(track),
+                    track.shown ? inkColor() : mutedColor());
+            Button toggle = new Button(this);
+            toggle.setText(track.shown ? "Hide" : "Show");
+            toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            toggle.setAllCaps(false);
+            toggle.setTypeface(Typeface.create("sans-serif-medium",
+                    Typeface.NORMAL));
+            toggle.setTextColor(track.shown ? inkColor()
+                    : accentDarkColor());
+            toggle.setBackground(buttonBg(
+                    track.shown ? surfaceColor() : chipBgColor(),
+                    surfacePressedColor(), 999));
+            toggle.setPadding(dp(11), dp(5), dp(11), dp(5));
+            toggle.setMinWidth(0);
+            toggle.setMinHeight(dp(34));
+            toggle.setStateListAnimator(null);
+            toggle.setElevation(0);
+            toggle.setContentDescription(
+                    (track.shown ? "Hide " : "Show ")
+                            + track.name + " on the map");
+            toggle.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    track.shown = !track.shown;
+                    TrackStore.save(MainActivity.this, tracks);
+                    refreshMapTracks();
+                    fillTracksList(dialog, list, hideAllButton);
+                }
+            });
+            LinearLayout.LayoutParams toggleParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            toggleParams.rightMargin = dp(2);
+            row.addView(toggle, row.getChildCount() - 1, toggleParams);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    showTrackOptions(index);
+                }
+            });
+            list.addView(row);
+        }
+    }
+
+    private void showTrackOptions(final int index) {
+        if (index < 0 || index >= tracks.size()) return;
+        final Track track = tracks.get(index);
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u223F", chipBgColor(),
+                accentColor(), track.name, trackSubtitle(track)));
+
+        LinearLayout showRow = makeActionRow("\u25CE",
+                chipBgColor(), accentColor(), "Show on map",
+                "Centre the map on this track", inkColor());
+        showRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+                track.shown = true;
+                TrackStore.save(MainActivity.this, tracks);
+                refreshMapTracks();
+                if (!track.points.isEmpty()) {
+                    Track.Point first = track.points.get(0);
+                    userInteractedWithMap = true;
+                    followMe = false;
+                    updateRecenterButton();
+                    mapView.setCenter(first.lat, first.lon);
+                    ensureCloseZoom();
+                }
+            }
+        });
+        card.addView(showRow);
+
+        LinearLayout renameRow = makeActionRow("\u270E",
+                chipBgColor(), accentColor(), "Rename",
+                "Give this track a name", inkColor());
+        renameRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+                promptRenameTrack(index);
+            }
+        });
+        card.addView(renameRow);
+
+        LinearLayout exportRow = makeActionRow("\u2197",
+                chipBgColor(), accentColor(), "Export GPX",
+                "Save as a .gpx file for other apps", inkColor());
+        exportRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+                exportGpx(track);
+            }
+        });
+        card.addView(exportRow);
+
+        LinearLayout deleteRow = makeActionRow("\u2715",
+                dangerBgColor(), dangerIconFgColor(),
+                "Delete track", "Remove it from this device",
+                dangerFgColor());
+        deleteRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+                confirmDeleteTrack(index);
+            }
+        });
+        card.addView(deleteRow);
+
+        Button close = makeDialogButton("Close",
+                accentColor(), accentDarkColor(), Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        LinearLayout.LayoutParams closeParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        closeParams.topMargin = dp(16);
+        card.addView(close, closeParams);
+        showDialog(dialog, card);
+    }
+
+    private void promptRenameTrack(final int index) {
+        if (index < 0 || index >= tracks.size()) return;
+        final Track track = tracks.get(index);
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u270E", chipBgColor(),
+                accentColor(), "Rename track", trackSubtitle(track)));
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(track.name);
+        input.setSelectAllOnFocus(true);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setTextColor(inkColor());
+        input.setHint("Track name");
+        input.setHintTextColor(hintColor());
+        input.setPadding(dp(14), dp(13), dp(14), dp(13));
+        input.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
+        input.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(60)});
+        LinearLayout.LayoutParams inputParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        inputParams.topMargin = dp(16);
+        card.addView(input, inputParams);
+        Button cancel = makeDialogButton("Cancel",
+                surfaceColor(), surfacePressedColor(), inkColor(),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button save = makeDialogButton("Save",
+                accentColor(), accentDarkColor(), Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String name = input.getText().toString()
+                                .trim();
+                        if (name.length() == 0) {
+                            toast("Type a track name.");
+                            return;
+                        }
+                        track.name = name;
+                        TrackStore.save(MainActivity.this, tracks);
+                        dialog.dismiss();
+                        toast("Renamed: " + name);
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, save));
+        showDialog(dialog, card, true);
+    }
+
+    private void confirmDeleteTrack(final int index) {
+        if (index < 0 || index >= tracks.size()) return;
+        final Track track = tracks.get(index);
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u2715", dangerBgColor(),
+                dangerIconFgColor(), "Delete track?",
+                track.name + "\n" + trackSubtitle(track)));
+        Button cancel = makeDialogButton("Cancel",
+                surfaceColor(), surfacePressedColor(), inkColor(),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button delete = makeDialogButton("Delete",
+                Color.rgb(211, 47, 47), Color.rgb(153, 27, 27),
+                Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        deletedTrack = track;
+                        deletedTrackIndex = index;
+                        deletedSpot = null;
+                        tracks.remove(index);
+                        TrackStore.save(MainActivity.this, tracks);
+                        refreshMapTracks();
+                        dialog.dismiss();
+                        showUndoBar("Deleted: " + track.name);
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, delete));
+        showDialog(dialog, card);
+    }
+
+    private void undoDeleteTrack() {
+        if (deletedTrack == null) {
+            hideUndoBar();
+            return;
+        }
+        Track track = deletedTrack;
+        int index = deletedTrackIndex;
+        undoHandler.removeCallbacks(undoHideRunnable);
+        hideUndoBar();
+        if (index < 0) index = 0;
+        if (index > tracks.size()) index = tracks.size();
+        tracks.add(index, track);
+        TrackStore.save(this, tracks);
+        refreshMapTracks();
+        toast("Restored: " + track.name);
+    }
+
+    // GPX export/import mirror the spots Export/Import
+    // mechanism: ACTION_CREATE_DOCUMENT / ACTION_OPEN_DOCUMENT
+    // through the system file picker, no storage permission.
+    private void exportGpx(Track track) {
+        pendingGpxExport = track;
+        try {
+            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("application/gpx+xml");
+            String title = track.name.replaceAll(
+                    "[^A-Za-z0-9._-]+", "_");
+            if (title.length() == 0) title = "track";
+            intent.putExtra(Intent.EXTRA_TITLE, title + ".gpx");
+            startActivityForResult(intent, REQ_EXPORT_GPX);
+        } catch (Exception e) {
+            pendingGpxExport = null;
+            toast("No file app available for export.");
+        }
+    }
+
+    private void writeGpxExport(Uri uri) {
+        Track track = pendingGpxExport;
+        pendingGpxExport = null;
+        if (track == null) return;
+        OutputStream out = null;
+        try {
+            out = getContentResolver().openOutputStream(uri);
+            if (out == null) throw new Exception("no output stream");
+            out.write(Gpx.export(track).getBytes("UTF-8"));
+            out.flush();
+            toast("Exported GPX: " + track.name + " ("
+                    + track.points.size() + " points).");
+        } catch (Exception e) {
+            toast("GPX export failed.");
+        } finally {
+            if (out != null) {
+                try { out.close(); } catch (Exception e) { }
+            }
+        }
+    }
+
+    private void importGpx() {
+        try {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            startActivityForResult(intent, REQ_IMPORT_GPX);
+        } catch (Exception e) {
+            toast("No file app available for import.");
+        }
+    }
+
+    private void readGpxImport(final Uri uri) {
+        toast("Importing GPX...");
+        Thread thread = new Thread(new Runnable() {
+            public void run() {
+                Gpx.Result result = null;
+                String error = null;
+                InputStream in = null;
+                try {
+                    in = getContentResolver().openInputStream(uri);
+                    if (in == null) {
+                        throw new Exception("no input stream");
+                    }
+                    ByteArrayOutputStream baos =
+                            new ByteArrayOutputStream();
+                    byte[] buf = new byte[8192];
+                    int n;
+                    int total = 0;
+                    while ((n = in.read(buf)) != -1) {
+                        total += n;
+                        if (total > 20 * 1024 * 1024) {
+                            throw new Exception("file too large");
+                        }
+                        baos.write(buf, 0, n);
+                    }
+                    String fallback = "Imported track "
+                            + new SimpleDateFormat(
+                                    "yyyy-MM-dd HH:mm", Locale.US)
+                                    .format(new Date());
+                    result = Gpx.parse(baos.toString("UTF-8"),
+                            fallback);
+                } catch (Exception e) {
+                    error = "file too large".equals(e.getMessage())
+                            ? "Import failed: file over 20 MB."
+                            : "Import failed: could not read file.";
+                } finally {
+                    if (in != null) {
+                        try { in.close(); } catch (Exception e) { }
+                    }
+                }
+                final Gpx.Result resultFinal = result;
+                final String errorFinal = error;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        if (errorFinal != null) {
+                            toast(errorFinal);
+                            return;
+                        }
+                        if (resultFinal == null
+                                || resultFinal.track == null) {
+                            if (resultFinal != null
+                                    && resultFinal.waypointCount > 0) {
+                                toast("That GPX file has waypoints "
+                                        + "only, no track to import.");
+                            } else {
+                                toast("Import failed: no track "
+                                        + "points in that file.");
+                            }
+                            return;
+                        }
+                        Track track = resultFinal.track;
+                        track.shown = true;
+                        tracks.add(track);
+                        TrackStore.save(MainActivity.this, tracks);
+                        refreshMapTracks();
+                        Track.Point first = track.points.get(0);
+                        userInteractedWithMap = true;
+                        followMe = false;
+                        updateRecenterButton();
+                        mapView.setCenter(first.lat, first.lon);
+                        ensureCloseZoom();
+                        toast("Imported track: " + track.name
+                                + " \u2022 "
+                                + formatDistanceShort(
+                                        track.distanceMetres())
+                                + (resultFinal.truncated
+                                        ? " (truncated at "
+                                                + Gpx.MAX_POINTS
+                                                + " points)"
+                                        : "")
+                                + ".");
+                    }
+                });
+            }
+        });
+        thread.start();
     }
 
     // ---------- Guide to a spot ----------
@@ -5206,7 +6149,7 @@ public class MainActivity extends Activity implements
     private void startLocationUpdates() {
         if (locationManager == null || !hasLocationPermission()) return;
         locationUpdatesActive = true;
-        boolean fast = followMe || guideSpot >= 0;
+        boolean fast = followMe || guideSpot >= 0 || recording;
         boolean wantNetwork = !hasGoodGpsFix
                 || (lastGpsFixTime > 0
                         && System.currentTimeMillis() - lastGpsFixTime
@@ -5221,7 +6164,7 @@ public class MainActivity extends Activity implements
                 || !hasLocationPermission()) {
             return;
         }
-        boolean fast = followMe || guideSpot >= 0;
+        boolean fast = followMe || guideSpot >= 0 || recording;
         boolean wantNetwork = !hasGoodGpsFix
                 || (lastGpsFixTime > 0
                         && System.currentTimeMillis() - lastGpsFixTime
@@ -5454,6 +6397,44 @@ public class MainActivity extends Activity implements
         refreshTargetMarker();
         updateToolsLiveRows();
         updateGuide();
+        if (!isLastKnown) {
+            if (recording) maybeRecordPoint(location, false);
+            if (gpsCourseMode) updateCourseHeading(location);
+        }
+    }
+
+    // No-magnetometer heading (v1.32): GPS course is true
+    // north, so it feeds the same true-north heading the
+    // sensor path produces; displayBearing() then converts
+    // for magnetic mode and every dial marker stays correct.
+    // Below walking speed the course is noise, so the last
+    // course holds and the chip says so.
+    private void updateCourseHeading(Location location) {
+        boolean moving = location.hasBearing()
+                && (!location.hasSpeed()
+                        || location.getSpeed() >= 1.0f);
+        if (moving) {
+            float course = ((location.getBearing() % 360f)
+                    + 360f) % 360f;
+            if (!hasHeading) {
+                heading = course;
+                hasHeading = true;
+            } else {
+                float diff = course - heading;
+                while (diff > 180) diff -= 360;
+                while (diff < -180) diff += 360;
+                heading = (heading + diff * 0.5f + 360) % 360;
+            }
+            courseHeld = false;
+            mapView.setHeading(heading);
+            lastHeadingText = null;
+            updateHeadingDisplay();
+            if (guideSpot >= 0) updateGuide();
+        } else if (!courseHeld) {
+            courseHeld = true;
+            lastHeadingText = null;
+            updateHeadingDisplay();
+        }
     }
 
     // Warn before Save / Share / Guide on an old or last-known fix.
@@ -5506,7 +6487,8 @@ public class MainActivity extends Activity implements
         // current rate straight away.
         if (hasLocationPermission()) {
             locationUpdatesActive = true;
-            registerLocationProviders(followMe || guideSpot >= 0,
+            registerLocationProviders(
+                    followMe || guideSpot >= 0 || recording,
                     !hasGoodGpsFix);
         }
         toast(provider + " location on.");
@@ -5645,11 +6627,20 @@ public class MainActivity extends Activity implements
         if (compassView == null || compassText == null) return;
         float shown = displayBearing(heading);
         compassView.setHeading(shown);
-        String headingText = headingUnreliable
-                ? "Heading unreliable"
-                : "Heading " + Math.round(shown) + "\u00B0"
-                        + (magneticNorth ? "M " : "T ")
-                        + cardinal(shown);
+        String headingText;
+        if (gpsCourseMode && !hasHeading) {
+            headingText = "Heading \u2014 (move to update)";
+        } else if (gpsCourseMode && courseHeld) {
+            headingText = "Heading " + Math.round(shown) + "\u00B0"
+                    + (magneticNorth ? "M " : "T ")
+                    + cardinal(shown) + " (held)";
+        } else {
+            headingText = headingUnreliable
+                    ? "Heading unreliable"
+                    : "Heading " + Math.round(shown) + "\u00B0"
+                            + (magneticNorth ? "M " : "T ")
+                            + cardinal(shown);
+        }
         if (!headingText.equals(lastHeadingText)) {
             lastHeadingText = headingText;
             compassText.setText(headingText);
@@ -5702,6 +6693,14 @@ public class MainActivity extends Activity implements
     // Recompute reliability + accuracy dot after any accuracy
     // input changes (v1.28).
     private void refreshCompassAccuracy() {
+        if (gpsCourseMode) {
+            // No compass sensor: grey dot, no unreliable state;
+            // the chip carries the move-to-update message.
+            if (compassView != null) {
+                compassView.setAccuracyState(-1);
+            }
+            return;
+        }
         boolean unreliable = headingAccuracyRad > 0.5f
                 || magneticAccuracy
                         == SensorManager.SENSOR_STATUS_UNRELIABLE
@@ -5800,6 +6799,13 @@ public class MainActivity extends Activity implements
         }
         staleHandler.removeCallbacks(staleRunnable);
         staleHandler.postDelayed(staleRunnable, 15000);
+        if (recording) {
+            // Location updates restart above; the track simply
+            // resumes (points recorded so far were persisted).
+            refreshRecordPill();
+            recordHandler.removeCallbacks(recordTickRunnable);
+            recordHandler.postDelayed(recordTickRunnable, 1000);
+        }
         refreshSunQiblaMarkers(); // sun has moved while paused
         refreshTargetMarker();
         if (undoBar != null && undoBar.getVisibility() == View.VISIBLE) {
@@ -5810,6 +6816,7 @@ public class MainActivity extends Activity implements
 
     protected void onPause() {
         staleHandler.removeCallbacks(staleRunnable);
+        recordHandler.removeCallbacks(recordTickRunnable);
         super.onPause();
         if (sensorManager != null) sensorManager.unregisterListener(this);
         locationUpdatesActive = false;
@@ -5989,6 +6996,10 @@ public class MainActivity extends Activity implements
             writeSpotsExport(uri);
         } else if (requestCode == REQ_IMPORT_SPOTS) {
             readSpotsImport(uri);
+        } else if (requestCode == REQ_EXPORT_GPX) {
+            writeGpxExport(uri);
+        } else if (requestCode == REQ_IMPORT_GPX) {
+            readGpxImport(uri);
         }
     }
 
