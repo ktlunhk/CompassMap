@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.29, versionCode 30): **no signed AAB exists yet** and
+Play status (v1.30, versionCode 31): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,15 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.30 hide spots**: each row in the Spots list has a
+  Hide/Show pill — a hidden spot stays saved (greyed in the list,
+  marked "hidden") but its pin and label leave the map and take
+  no taps. A Hide all / Show all button sits beside Export /
+  Import. The guided spot's pin still draws while guiding, even
+  if hidden. The flag is stored per spot in the existing spots
+  JSON ("hidden": true; absent = visible, so older versions and
+  the Flutter build still read the spots) and round-trips through
+  Export / Import and undo-delete. versionCode 31.
 - **v1.29 bottom-bar label fix**: in v1.28 the five-button
   bottom bar truncated "Share" to "Sha..." on device. Weights
   rebalanced (Center 1.3 → 1.2, Share 1.0 → 1.1), button text

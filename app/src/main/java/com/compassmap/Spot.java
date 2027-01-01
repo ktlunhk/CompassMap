@@ -6,6 +6,7 @@ public class Spot {
     public double lat;
     public double lon;
     public long time; // millis when saved
+    public boolean hidden; // pin hidden on map (v1.30), still saved
 
     public Spot(String name, double lat, double lon, long time) {
         this.name = name;

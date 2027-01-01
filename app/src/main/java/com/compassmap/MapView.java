@@ -109,7 +109,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.29 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.30 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -580,9 +580,17 @@ public class MapView extends View {
 
         float[] pt = new float[2];
 
-        // Saved spot pins.
+        // Saved spot pins. Hidden spots (v1.30) draw no pin or
+        // label and take no taps, except the guided spot: guiding
+        // must never target an invisible pin.
         for (int i = 0; i < spots.size(); i++) {
             Spot s = spots.get(i);
+            boolean guided = hasGuide && s.lat == guideLat
+                    && s.lon == guideLon;
+            if (s.hidden && !guided) {
+                if (i < pinOnScreen.length) pinOnScreen[i] = false;
+                continue;
+            }
             latLonToScreen(s.lat, s.lon, tz, scale, cx, cy, pt);
             boolean on = pt[0] >= -dp(40) && pt[0] <= w + dp(40)
                     && pt[1] >= -dp(40) && pt[1] <= h + dp(40);

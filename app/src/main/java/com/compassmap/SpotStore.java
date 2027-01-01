@@ -33,8 +33,11 @@ public class SpotStore {
                             || lon < -180 || lon > 180) {
                         continue;
                     }
-                    list.add(new Spot(name, lat, lon,
-                            o.optLong("time", 0)));
+                    Spot spot = new Spot(name, lat, lon,
+                            o.optLong("time", 0));
+                    // v1.30: absent in older saves = visible.
+                    spot.hidden = o.optBoolean("hidden", false);
+                    list.add(spot);
                 } catch (Exception e) {
                     // Skip this entry, keep the others.
                 }
@@ -72,6 +75,7 @@ public class SpotStore {
                     o.put("lat", spot.lat);
                     o.put("lon", spot.lon);
                     o.put("time", spot.time);
+                    if (spot.hidden) o.put("hidden", true);
                     arr.put(o);
                 } catch (Exception e) {
                     // Skip this entry, keep the others.

@@ -2010,6 +2010,8 @@ public class MainActivity extends Activity implements
                         + "dot on the dial is green when accuracy "
                         + "is high.",
                 "In Spots, Export / Import backs up your saved spots.",
+                "In Spots, Hide takes a pin off the map without "
+                        + "deleting it; Show brings it back.",
                 "Tap the coordinates at the top to copy them.",
                 "While guiding, tap the orange bar or \u2715 to stop; "
                         + "Screen on/off keeps the display awake.",
@@ -2051,7 +2053,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.29"));
+                "Compass Map", "Version 1.30"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2094,7 +2096,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.29");
+                                    "Compass Map 1.30");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -3295,13 +3297,39 @@ public class MainActivity extends Activity implements
         titleColumn.addView(dialogSubtitle(spots.isEmpty()
                 ? "Places you save will appear here."
                 : (hasLocation ? "Nearest first. " : "")
-                        + "Tap a spot to guide, show, share, edit or delete."));
+                        + "Tap a spot for options; Hide takes its pin "
+                        + "off the map."));
         header.addView(titleColumn, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView countPill = makeChip(String.valueOf(spots.size()));
         header.addView(countPill);
         card.addView(header);
 
+        final LinearLayout spotsList = new LinearLayout(this);
+        spotsList.setOrientation(LinearLayout.VERTICAL);
+        spotsList.setPadding(0, dp(4), 0, dp(2));
+        final Button hideAllButton = makeDialogButton("Hide all",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                null);
+        hideAllButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (spots.isEmpty()) return;
+                boolean anyVisible = false;
+                for (int i = 0; i < spots.size(); i++) {
+                    if (!spots.get(i).hidden) anyVisible = true;
+                }
+                for (int i = 0; i < spots.size(); i++) {
+                    spots.get(i).hidden = anyVisible;
+                }
+                SpotStore.save(MainActivity.this, spots);
+                refreshMapSpots();
+                fillSpotsList(dialog, spotsList, hideAllButton);
+            }
+        });
+        if (spots.isEmpty()) {
+            hideAllButton.setEnabled(false);
+            hideAllButton.setAlpha(0.45f);
+        }
         Button exportButton = makeDialogButton("Export",
                 Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
                 new View.OnClickListener() {
@@ -3322,7 +3350,26 @@ public class MainActivity extends Activity implements
                         importSpots();
                     }
                 });
-        card.addView(dialogButtonRow(exportButton, importButton));
+        LinearLayout topRow = new LinearLayout(this);
+        topRow.setOrientation(LinearLayout.HORIZONTAL);
+        LinearLayout.LayoutParams topRowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        topRowParams.topMargin = dp(18);
+        topRow.setLayoutParams(topRowParams);
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        exportParams.rightMargin = dp(5);
+        topRow.addView(exportButton, exportParams);
+        LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        importParams.leftMargin = dp(5);
+        importParams.rightMargin = dp(5);
+        topRow.addView(importButton, importParams);
+        LinearLayout.LayoutParams hideAllParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+        hideAllParams.leftMargin = dp(5);
+        topRow.addView(hideAllButton, hideAllParams);
+        card.addView(topRow);
 
         if (spots.isEmpty()) {
             LinearLayout empty = new LinearLayout(this);
@@ -3383,42 +3430,12 @@ public class MainActivity extends Activity implements
                     });
             card.addView(dialogButtonRow(close, saveHere));
         } else {
-            LinearLayout list = new LinearLayout(this);
-            list.setOrientation(LinearLayout.VERTICAL);
-            list.setPadding(0, dp(4), 0, dp(2));
-            int[] order = spotOrderByDistance();
-            for (int i = 0; i < order.length; i++) {
-                final int index = order[i];
-                Spot spot = spots.get(index);
-                String subtitle = String.format(Locale.US, "%.5f, %.5f",
-                        spot.lat, spot.lon);
-                LinearLayout row = makeActionRow("\u2691",
-                        Color.rgb(254, 226, 226), Color.rgb(211, 47, 47),
-                        spot.name, subtitle, COLOR_INK);
-                if (hasLocation) {
-                    // Distance pill before the chevron.
-                    TextView dist = makeChip(formatDistanceShort(
-                            distanceMetres(curLat, curLon, spot.lat, spot.lon)));
-                    LinearLayout.LayoutParams distParams =
-                            new LinearLayout.LayoutParams(
-                                    LinearLayout.LayoutParams.WRAP_CONTENT,
-                                    LinearLayout.LayoutParams.WRAP_CONTENT);
-                    distParams.rightMargin = dp(4);
-                    row.addView(dist, row.getChildCount() - 1, distParams);
-                }
-                row.setOnClickListener(new View.OnClickListener() {
-                    public void onClick(View v) {
-                        dialog.dismiss();
-                        showSpotOptions(index);
-                    }
-                });
-                list.addView(row);
-            }
+            fillSpotsList(dialog, spotsList, hideAllButton);
             ScrollView scroll = new ScrollView(this);
             keepOwnTouches(scroll);
             scroll.setVerticalScrollBarEnabled(false);
             scroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            scroll.addView(list);
+            scroll.addView(spotsList);
             LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     spots.size() > 4 ? dp(400)
@@ -3441,6 +3458,90 @@ public class MainActivity extends Activity implements
         showDialog(dialog, card);
     }
 
+    // (Re)build the saved-spots rows (v1.30 hide/show). Rebuilding
+    // in place keeps the dialog open; row heights do not change,
+    // so the scroll position holds.
+    private void fillSpotsList(final Dialog dialog,
+                               final LinearLayout list,
+                               final Button hideAllButton) {
+        list.removeAllViews();
+        boolean anyVisible = false;
+        for (int i = 0; i < spots.size(); i++) {
+            if (!spots.get(i).hidden) anyVisible = true;
+        }
+        hideAllButton.setText(anyVisible ? "Hide all" : "Show all");
+        hideAllButton.setContentDescription(anyVisible
+                ? "Hide all spot pins" : "Show all spot pins");
+        hideAllButton.setEnabled(!spots.isEmpty());
+        hideAllButton.setAlpha(spots.isEmpty() ? 0.45f : 1f);
+        int[] order = spotOrderByDistance();
+        for (int i = 0; i < order.length; i++) {
+            final int index = order[i];
+            final Spot spot = spots.get(index);
+            String subtitle = String.format(Locale.US, "%.5f, %.5f",
+                    spot.lat, spot.lon);
+            if (spot.hidden) subtitle += "  \u2022  hidden";
+            LinearLayout row = makeActionRow("\u2691",
+                    spot.hidden ? Color.rgb(226, 232, 240)
+                            : Color.rgb(254, 226, 226),
+                    spot.hidden ? Color.rgb(100, 116, 139)
+                            : Color.rgb(211, 47, 47),
+                    spot.name, subtitle,
+                    spot.hidden ? COLOR_MUTED : COLOR_INK);
+            if (hasLocation) {
+                // Distance pill before the Hide/Show pill.
+                TextView dist = makeChip(formatDistanceShort(
+                        distanceMetres(curLat, curLon, spot.lat, spot.lon)));
+                LinearLayout.LayoutParams distParams =
+                        new LinearLayout.LayoutParams(
+                                LinearLayout.LayoutParams.WRAP_CONTENT,
+                                LinearLayout.LayoutParams.WRAP_CONTENT);
+                distParams.rightMargin = dp(4);
+                row.addView(dist, row.getChildCount() - 1, distParams);
+            }
+            Button toggle = new Button(this);
+            toggle.setText(spot.hidden ? "Show" : "Hide");
+            toggle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            toggle.setAllCaps(false);
+            toggle.setTypeface(Typeface.create("sans-serif-medium",
+                    Typeface.NORMAL));
+            toggle.setTextColor(spot.hidden ? COLOR_ACCENT_DARK
+                    : COLOR_INK);
+            toggle.setBackground(buttonBg(
+                    spot.hidden ? COLOR_CHIP_BG
+                            : Color.rgb(238, 242, 247),
+                    Color.rgb(219, 228, 240), 999));
+            toggle.setPadding(dp(11), dp(5), dp(11), dp(5));
+            toggle.setMinWidth(0);
+            toggle.setMinHeight(dp(34));
+            toggle.setStateListAnimator(null);
+            toggle.setElevation(0);
+            toggle.setContentDescription((spot.hidden ? "Show " : "Hide ")
+                    + spot.name + " pin");
+            toggle.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    spot.hidden = !spot.hidden;
+                    SpotStore.save(MainActivity.this, spots);
+                    refreshMapSpots();
+                    fillSpotsList(dialog, list, hideAllButton);
+                }
+            });
+            LinearLayout.LayoutParams toggleParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            toggleParams.rightMargin = dp(2);
+            row.addView(toggle, row.getChildCount() - 1, toggleParams);
+            row.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    dialog.dismiss();
+                    showSpotOptions(index);
+                }
+            });
+            list.addView(row);
+        }
+    }
+
     private void showSpotOptions(final int index) {
         if (index < 0 || index >= spots.size()) return;
         final Spot s = spots.get(index);
@@ -3451,6 +3552,7 @@ public class MainActivity extends Activity implements
             subtitle += "  \u2022  " + formatDistance(
                     distanceMetres(curLat, curLon, s.lat, s.lon));
         }
+        if (s.hidden) subtitle += "  \u2022  hidden";
         card.addView(dialogHeader("\u2691", Color.rgb(254, 226, 226),
                 Color.rgb(211, 47, 47), s.name, subtitle));
 
@@ -3662,7 +3764,7 @@ public class MainActivity extends Activity implements
         mapView.setCenter(s.lat, s.lon);
         ensureCloseZoom();
         refreshMapSpots();
-        toast(s.name);
+        toast(s.hidden ? s.name + " (hidden)" : s.name);
     }
 
     private void confirmDeleteSpot(final int index) {
@@ -4850,6 +4952,7 @@ public class MainActivity extends Activity implements
                 o.put("lat", spot.lat);
                 o.put("lon", spot.lon);
                 o.put("time", spot.time);
+                if (spot.hidden) o.put("hidden", true);
                 arr.put(o);
             }
             out = getContentResolver().openOutputStream(uri);
@@ -4920,9 +5023,12 @@ public class MainActivity extends Activity implements
                                 skippedCount++;
                                 continue;
                             }
-                            candidates.add(new Spot(name, lat, lon,
+                            Spot candidate = new Spot(name, lat, lon,
                                     o.optLong("time",
-                                            System.currentTimeMillis())));
+                                            System.currentTimeMillis()));
+                            candidate.hidden =
+                                    o.optBoolean("hidden", false);
+                            candidates.add(candidate);
                         } catch (Exception e) {
                             skippedCount++;
                         }
