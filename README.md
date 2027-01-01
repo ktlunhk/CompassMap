@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.33, versionCode 34): **no signed AAB exists yet** and
+Play status (v1.34, versionCode 35): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,23 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.34 audit fixes**: tight pill layout reserves the
+  bottom-right OSM attribution slot (undo capped left of
+  it, REC above it) so attribution is never covered in
+  landscape guiding + recording + delete; default-compass
+  protected rects follow the actual normal/tight pill
+  placements and a default compass moves off the pills
+  when they appear; Show on map / GPX import fit the
+  track in the real visible gap (below top card, above
+  bottom bar, left of zoom column) instead of a fixed
+  allowance; pill-stack mode uses canonical heights with
+  hysteresis (no 1 Hz normal/tight flapping) and the undo
+  button really shrinks in tight mode; DMS coordinates
+  shrink to 7sp so they fit at large font; spot/track
+  subtitles put hidden/note before coordinates/date; tight
+  REC width follows the current text (distance drops
+  before the time ellipsizes); saved track duration is
+  the live elapsed captured at Stop. versionCode 35.
 - **v1.33 audit fixes**: REC/undo/attribution pill stack now
   respects the top card (landscape guiding + recording no
   longer covers the guide banner; tight layouts park

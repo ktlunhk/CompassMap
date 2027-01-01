@@ -479,6 +479,11 @@ public class MainActivity extends Activity implements
     private boolean recordSegmentBreakPending = false;
     private long lastRecordSaveTime = 0;
     private boolean layingOutPills = false;
+    // Pill-stack mode (v1.34): tight when the normal stack
+    // would reach the top card. Hysteresis on exit so the
+    // stack cannot flap normal/tight at 1 Hz (audit v1.33).
+    private boolean pillTightMode = false;
+    private int pillStateSignature = -1;
     private int lastCompassSize = 0;
     private Track deletedTrack = null;
     private int deletedTrackIndex = -1;
@@ -1059,11 +1064,10 @@ public class MainActivity extends Activity implements
         undoParams.setMargins(dp(12), 0, dp(12), dp(84));
         root.addView(undoBar, undoParams);
 
-        // Recording indicator (v1.32): red-dot pill bottom-left,
-        // in the undo pill's slot (bottom margin 84dp, clear of
-        // the bottom bar); while the undo pill shows it shifts
-        // up to 176dp so the two never overlap, and the map
-        // attribution lifts clear of both. Tap opens Tools,
+        // Recording indicator (v1.32): red-dot pill; position
+        // is owned by layoutPillStack (normal: left column
+        // above attribution; tight: right-aligned above the
+        // bottom-right attribution, v1.34). Tap opens Tools,
         // where recording is stopped. The top card, compass
         // and bottom bar are untouched.
         recordPill = new TextView(this);
@@ -1490,11 +1494,12 @@ public class MainActivity extends Activity implements
         updateToolsLiveRows();
     }
 
-    // Coordinates row text (v1.33): DMS at large font or in a
+    // Coordinates row text (v1.34): DMS at large font or in a
     // narrow card used to ellipsize the longitude seconds.
-    // Shrink the monospace text (15sp down to 11sp) until it
-    // fits the card's inner width; decimal always fits at
-    // full size. Card height is unchanged (24dp row).
+    // Shrink the monospace text (15sp down to 7sp) until it
+    // fits the card's inner width; the 11sp floor still
+    // clipped at fontScale 2.0 portrait and 1.5 in a narrow
+    // compact card. Card height is unchanged (24dp row).
     private void setInfoText(String text) {
         if (infoText == null) return;
         infoText.setText(text);
@@ -1510,7 +1515,7 @@ public class MainActivity extends Activity implements
         float avail = cardW - dp(32);
         float sizeSp = 15f;
         android.graphics.Paint paint = infoText.getPaint();
-        while (sizeSp > 11f) {
+        while (sizeSp > 7f) {
             paint.setTextSize(sizeSp * density * fontScale);
             if (paint.measureText(text) <= avail) break;
             sizeSp -= 0.5f;
@@ -2405,29 +2410,30 @@ public class MainActivity extends Activity implements
             dotY = bottomTop - dp(48);
         }
         float dotX = rootW / 2f;
-        float undoRight = undoBar != null && undoBar.getRight() > 0
-                ? undoBar.getRight()
-                : rootW - barInsetRight - dp(84);
         float mapBottom = rootH - barInsetBottom;
-        float[][] prot = new float[][]{
-                {topPanel != null ? topPanel.getLeft() : leftX,
-                        topPanel != null ? topPanel.getTop()
-                                : barInsetTop,
-                        topRight, topBottom, 3f},
-                {zoomLeft,
-                        zoomCard != null ? zoomCard.getTop() : 0,
-                        rootW - barInsetRight - dp(12),
-                        zoomBottom, 3f},
-                {barInsetLeft + dp(12), bottomTop,
-                        rootW - barInsetRight - dp(12),
-                        mapBottom - dp(12), 3f},
-                {barInsetLeft + dp(12), mapBottom - dp(140),
-                        undoRight, mapBottom - dp(84), 3f},
-                {barInsetLeft + dp(12), mapBottom - dp(168),
-                        barInsetLeft + dp(202), mapBottom - dp(80),
-                        2f},
-                {dotX - dp(48), dotY - dp(48),
-                        dotX + dp(48), dotY + dp(48), 3f}};
+        // Undo/REC/attribution rects follow the pill stack's
+        // actual normal + tight placements (v1.34; the old
+        // fixed rects described pre-v1.33 positions, so a
+        // default compass could park over the tight REC /
+        // bottom-right attribution).
+        ArrayList<float[]> protList = pillProtectedRects();
+        protList.add(new float[]{
+                topPanel != null ? topPanel.getLeft() : leftX,
+                topPanel != null ? topPanel.getTop()
+                        : barInsetTop,
+                topRight, topBottom, 3f});
+        protList.add(new float[]{zoomLeft,
+                zoomCard != null ? zoomCard.getTop() : 0,
+                rootW - barInsetRight - dp(12),
+                zoomBottom, 3f});
+        protList.add(new float[]{barInsetLeft + dp(12),
+                bottomTop,
+                rootW - barInsetRight - dp(12),
+                mapBottom - dp(12), 3f});
+        protList.add(new float[]{dotX - dp(48), dotY - dp(48),
+                dotX + dp(48), dotY + dp(48), 3f});
+        float[][] prot = protList.toArray(
+                new float[protList.size()][]);
         float density = getResources().getDisplayMetrics().density;
         float bestScore = Float.MAX_VALUE;
         float bestX = clampCompassX(prefX);
@@ -2597,7 +2603,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", chipBgColor(), accentColor(),
-                "Compass Map", "Version 1.33"));
+                "Compass Map", "Version 1.34"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2641,7 +2647,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.33");
+                                    "Compass Map 1.34");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -3189,7 +3195,7 @@ public class MainActivity extends Activity implements
         final TextView unitsPill = makeValuePill(
                 imperialUnits ? "Imperial" : "Metric", imperialUnits);
         final TextView[] unitsRefs = new TextView[2];
-        LinearLayout unitsRow = makeToolsRow("\u21C4", chipBgColor(),
+        final LinearLayout unitsRow = makeToolsRow("\u21C4", chipBgColor(),
                 accentColor(), "Units",
                 imperialUnits
                         ? "Feet, miles and mph"
@@ -3210,6 +3216,10 @@ public class MainActivity extends Activity implements
                             ? "Feet, miles and mph"
                             : "Metres, kilometres and km/h");
                 }
+                unitsRow.setContentDescription("Units. "
+                        + (imperialUnits
+                                ? "Feet, miles and mph"
+                                : "Metres, kilometres and km/h"));
                 refreshLocationReadout();
             }
         });
@@ -3219,7 +3229,7 @@ public class MainActivity extends Activity implements
         final TextView coordsPill = makeValuePill(
                 dmsCoords ? "DMS" : "Decimal", dmsCoords);
         final TextView[] coordsRefs = new TextView[2];
-        LinearLayout coordsRow = makeToolsRow("\u2316",
+        final LinearLayout coordsRow = makeToolsRow("\u2316",
                 chipBgColor(), accentColor(), "Coordinates",
                 dmsCoords
                         ? "Degrees, minutes, seconds"
@@ -3240,6 +3250,11 @@ public class MainActivity extends Activity implements
                             : "Decimal degrees \u2022 tap top row"
                                     + " to copy");
                 }
+                coordsRow.setContentDescription("Coordinates. "
+                        + (dmsCoords
+                                ? "Degrees, minutes, seconds"
+                                : "Decimal degrees \u2022 tap top"
+                                        + " row to copy"));
                 refreshLocationReadout();
             }
         });
@@ -4531,21 +4546,22 @@ public class MainActivity extends Activity implements
                 continue;
             }
             shown++;
-            // Distance leads the subtitle (v1.33): the old
-            // distance chip + Hide pill + chevron squeezed the
-            // name column to ~36dp at 360dp wide.
+            // Distance leads the subtitle (v1.33); hidden and
+            // note come before the coordinates (v1.34) so the
+            // ellipsize eats coordinate digits, not the
+            // hidden/note tail, at 360dp.
             String subtitle = "";
             if (hasLocation) {
                 subtitle += formatDistanceShort(distanceMetres(
                         curLat, curLon, spot.lat, spot.lon))
-                        + "  \u2022  ";
+                        + " \u2022 ";
+            }
+            if (spot.hidden) subtitle += "hidden \u2022 ";
+            if (spot.note != null && spot.note.length() > 0) {
+                subtitle += spot.note.replace('\n', ' ')
+                        + " \u2022 ";
             }
             subtitle += formatCoordinates(spot.lat, spot.lon);
-            if (spot.hidden) subtitle += "  \u2022  hidden";
-            if (spot.note != null && spot.note.length() > 0) {
-                subtitle += "  \u2022  "
-                        + spot.note.replace('\n', ' ');
-            }
             LinearLayout row = makeActionRow("\u2691",
                     spot.hidden ? strokeColor()
                             : pinTintColor(spot.color),
@@ -5092,17 +5108,22 @@ public class MainActivity extends Activity implements
         deletedTrackIndex = -1;
     }
 
-    // Undo pill / REC pill / attribution stack (v1.33).
-    // Normal layouts keep the v1.32 left column (undo slot,
-    // attribution lifted above it, REC above that), tightened
-    // so REC alone no longer lifts attribution into the old
-    // undo slot. When the stack would reach the top card
-    // (landscape guiding, short split panes) it compacts:
-    // attribution parks bottom-right above the bottom bar,
-    // REC sits beside the undo pill on the same row (undo
-    // text ellipsizes, both stay tappable), and the undo
-    // button shrinks a little. Nothing in the stack may
-    // cover the guide banner or steal its taps.
+    // Undo pill / REC pill / attribution stack (v1.34).
+    // Normal layouts keep the left column (undo slot,
+    // attribution lifted above it, REC above that). When
+    // that stack would reach the top card (landscape
+    // guiding, short split panes) it compacts: attribution
+    // parks bottom-right above the bottom bar in a slot
+    // nothing else may enter, the undo pill is capped to
+    // the width left of it, and REC sits right-aligned
+    // above the attribution. The OSM attribution is fully
+    // visible in every combination (v1.33 tight mode let
+    // the undo+REC row cover it). Heights are canonical
+    // (undo 56 normal / 44 tight, REC from its text line),
+    // never measured back from the current mode, and exit
+    // from tight needs 16dp extra slack, so the stack
+    // cannot flap at the 1s record tick. Nothing in the
+    // stack may cover the guide banner or steal its taps.
     private void layoutPillStack() {
         if (rootView == null || undoBar == null
                 || recordPill == null || mapView == null) {
@@ -5119,15 +5140,14 @@ public class MainActivity extends Activity implements
                     && recordingTrack != null;
             int left = dp(12) + barInsetLeft;
             int right = dp(12) + barInsetRight;
+            int availW = rootW - left - right;
             int rowBottom = barInsetBottom + dp(84);
-            int undoH = undoBar.getHeight() > 0
-                    ? undoBar.getHeight() : dp(56);
-            int recH = recordPill.getHeight() > 0
-                    ? recordPill.getHeight() : dp(34);
-            // Normal left-column stack, bottom-up.
+            int recH = recPillHeightPx();
+            int attrW = mapView.attributionWidthPx();
+            // Normal left-column stack top, canonical heights.
             int cursor = rowBottom;
             int undoBottom = cursor;
-            if (undoShowing) cursor += undoH + dp(8);
+            if (undoShowing) cursor += dp(56) + dp(8);
             int recBottom = cursor;
             if (recShowing && !undoShowing) {
                 cursor += recH + dp(8);
@@ -5141,9 +5161,20 @@ public class MainActivity extends Activity implements
             }
             int cardBottom = topPanel != null
                     ? topPanel.getBottom() : 0;
-            boolean fits = cardBottom == 0
-                    || rootH - cursor >= cardBottom + dp(8);
-            if (fits) {
+            boolean tight;
+            if (!undoShowing && !recShowing) {
+                tight = false;
+            } else if (pillTightMode) {
+                tight = !(cardBottom == 0
+                        || rootH - cursor
+                                >= cardBottom + dp(24));
+            } else {
+                tight = !(cardBottom == 0
+                        || rootH - cursor
+                                >= cardBottom + dp(8));
+            }
+            pillTightMode = tight;
+            if (!tight) {
                 setUndoButtonHeight(dp(48), dp(4));
                 boolean shortHeight = rootH < dp(520);
                 int undoRight = right + (shortHeight
@@ -5154,6 +5185,9 @@ public class MainActivity extends Activity implements
                         : FrameLayout.LayoutParams.MATCH_PARENT;
                 applyPillParams(undoBar, undoParams, undoWidth,
                         left, undoRight, undoBottom);
+                if (recShowing) {
+                    setRecordPillText(false);
+                }
                 applyPillParams(recordPill, recordParams,
                         FrameLayout.LayoutParams.WRAP_CONTENT,
                         left, right, recBottom);
@@ -5163,43 +5197,202 @@ public class MainActivity extends Activity implements
                         (attrBottom - barInsetBottom) / density),
                         false);
             } else {
-                // Tight: one row above the bottom bar,
-                // attribution bottom-right.
+                // Tight: attribution bottom-right in its own
+                // slot; undo capped left of it; REC above it.
                 setUndoButtonHeight(dp(40), dp(2));
-                int availW = rootW - left - right;
-                if (undoShowing && recShowing) {
-                    int recW = recordPill.getMeasuredWidth();
-                    if (recW <= 0) {
-                        recW = (int) recordPill.getPaint()
-                                .measureText(recordPill.getText()
-                                        .toString()) + dp(26);
-                    }
-                    int maxRecW = Math.max(dp(96),
-                            availW - dp(178));
-                    if (recW > maxRecW) recW = maxRecW;
-                    int undoWidth = availW - recW - dp(8);
+                int undoWidth = Math.max(dp(64), Math.min(
+                        dp(420), availW - attrW - dp(8)));
+                if (undoShowing) {
                     applyPillParams(undoBar, undoParams,
                             undoWidth, left, right, rowBottom);
+                }
+                if (recShowing) {
+                    int recCap = Math.max(dp(96), availW
+                            - (undoShowing
+                                    ? undoWidth + dp(8) : 0));
+                    // Width from the current text every time
+                    // (v1.33 froze it at tight entry, so a
+                    // growing time/distance ellipsized). Drop
+                    // the distance before ellipsizing the time.
+                    setRecordPillText(
+                            recordPillTextWidthPx(false) > recCap);
+                    int recW = Math.min(
+                            recordPillTextWidthPx(
+                                    recordPillShortText),
+                            recCap);
+                    int recLeft = rootW - right - recW;
                     applyPillParams(recordPill, recordParams,
-                            recW, left + undoWidth + dp(8),
-                            right, rowBottom);
-                } else if (undoShowing) {
-                    int undoWidth = Math.min(dp(420), availW);
-                    applyPillParams(undoBar, undoParams,
-                            undoWidth, left, right, rowBottom);
-                } else if (recShowing) {
-                    applyPillParams(recordPill, recordParams,
-                            FrameLayout.LayoutParams.WRAP_CONTENT,
-                            left, right, rowBottom);
+                            recW, recLeft, right,
+                            barInsetBottom + dp(104));
                 }
                 mapView.setAttributionPosition(80, true);
             }
             if (undoShowing) undoBar.bringToFront();
             if (recShowing) recordPill.bringToFront();
             bringCompassToFront();
+            int signature = (tight ? 4 : 0)
+                    | (undoShowing ? 2 : 0)
+                    | (recShowing ? 1 : 0);
+            if (signature != pillStateSignature) {
+                pillStateSignature = signature;
+                maybeRepositionCompassForPills();
+            }
         } finally {
             layingOutPills = false;
         }
+    }
+
+    // Canonical REC pill height from its text line, stable
+    // before first layout and at large font (the measured
+    // height fed back into the mode check and flapped).
+    private int recPillHeightPx() {
+        if (recordPill == null) return dp(34);
+        int h = recordPill.getLineHeight()
+                + recordPill.getPaddingTop()
+                + recordPill.getPaddingBottom();
+        return h > 0 ? h : dp(34);
+    }
+
+    private boolean recordPillShortText = false;
+
+    private String recordPillText(boolean shortText) {
+        String text = "\u25CF REC "
+                + formatDuration(recordElapsedMillis());
+        if (!shortText && recordingTrack != null) {
+            text += " \u2022 " + formatDistanceShort(
+                    recordingTrack.distanceMetres());
+        }
+        return text;
+    }
+
+    private int recordPillTextWidthPx(boolean shortText) {
+        if (recordPill == null) return 0;
+        return (int) Math.ceil(recordPill.getPaint()
+                .measureText(recordPillText(shortText)))
+                + recordPill.getPaddingLeft()
+                + recordPill.getPaddingRight();
+    }
+
+    private void setRecordPillText(boolean shortText) {
+        if (recordPill == null) return;
+        recordPillShortText = shortText;
+        String text = recordPillText(shortText);
+        if (!text.equals(recordPill.getText().toString())) {
+            recordPill.setText(text);
+        }
+    }
+
+    // A default (not user-dragged) compass must not park
+    // over the undo/REC/attribution rects (v1.34): when the
+    // pill state changes and it now overlaps one, move it
+    // to the scored default position.
+    private void maybeRepositionCompassForPills() {
+        if (compassUserPlaced || compassView == null
+                || rootView == null
+                || rootView.getWidth() == 0
+                || compassParams == null) {
+            return;
+        }
+        float size = compassParams.width;
+        float x = compassView.getX();
+        float y = compassView.getY();
+        if (size <= 0) return;
+        ArrayList<float[]> rects = pillProtectedRects();
+        for (int i = 0; i < rects.size(); i++) {
+            float[] r = rects.get(i);
+            float ox = Math.min(x + size, r[2])
+                    - Math.max(x, r[0]);
+            float oy = Math.min(y + size, r[3])
+                    - Math.max(y, r[1]);
+            if (ox > dp(2) && oy > dp(2)) {
+                postRepositionDefaultCompass();
+                return;
+            }
+        }
+    }
+
+    // Undo/REC/attribution rects (root coords: left, top,
+    // right, bottom, weight) for every pill combination the
+    // default compass might meet: undo reserved always, REC
+    // when recording, both normal and tight placements, so
+    // a mode change cannot slide a pill under the compass.
+    private ArrayList<float[]> pillProtectedRects() {
+        ArrayList<float[]> out = new ArrayList<float[]>();
+        if (rootView == null || mapView == null) return out;
+        int rootW = rootView.getWidth();
+        int rootH = rootView.getHeight();
+        if (rootW == 0 || rootH == 0) return out;
+        int left = dp(12) + barInsetLeft;
+        int right = dp(12) + barInsetRight;
+        int availW = rootW - left - right;
+        int rowBottom = barInsetBottom + dp(84);
+        int recH = recPillHeightPx();
+        int attrW = mapView.attributionWidthPx();
+        boolean rec = recording && recordingTrack != null;
+        for (int u = 0; u <= 1; u++) {
+            boolean undo = u == 1;
+            if (!undo && !rec) {
+                // Attribution alone, bottom-left.
+                out.add(new float[]{left,
+                        rootH - barInsetBottom - dp(100),
+                        left + attrW,
+                        rootH - barInsetBottom - dp(80), 5f});
+                continue;
+            }
+            // Normal placement.
+            int cursor = rowBottom;
+            if (undo) {
+                boolean shortHeight = rootH < dp(520);
+                int undoRight = right + (shortHeight
+                        ? lastCompassSize + dp(12) : 0);
+                int undoWidth = shortHeight
+                        ? Math.min(dp(420),
+                                rootW - left - undoRight)
+                        : availW;
+                out.add(new float[]{left,
+                        rootH - cursor - dp(56),
+                        left + undoWidth, rootH - cursor, 3f});
+                cursor += dp(56) + dp(8);
+            }
+            int recBottom = cursor;
+            if (rec && !undo) cursor += recH + dp(8);
+            out.add(new float[]{left,
+                    rootH - cursor - dp(20),
+                    left + attrW, rootH - cursor, 5f});
+            cursor += dp(28);
+            if (rec) {
+                if (undo) recBottom = cursor;
+                int recW = Math.min(availW,
+                        recordPillTextWidthPx(false));
+                out.add(new float[]{left,
+                        rootH - recBottom - recH,
+                        left + recW, rootH - recBottom, 3f});
+            }
+            // Tight placement.
+            int undoWidthTight = Math.max(dp(64), Math.min(
+                    dp(420), availW - attrW - dp(8)));
+            if (undo) {
+                out.add(new float[]{left,
+                        rootH - rowBottom - dp(44),
+                        left + undoWidthTight,
+                        rootH - rowBottom, 3f});
+            }
+            out.add(new float[]{rootW - right - attrW,
+                    rootH - barInsetBottom - dp(100),
+                    rootW - right,
+                    rootH - barInsetBottom - dp(80), 5f});
+            if (rec) {
+                int recCap = Math.max(dp(96), availW
+                        - (undo ? undoWidthTight + dp(8) : 0));
+                int recW = Math.min(recCap,
+                        recordPillTextWidthPx(false));
+                out.add(new float[]{rootW - right - recW,
+                        rootH - barInsetBottom - dp(104) - recH,
+                        rootW - right,
+                        rootH - barInsetBottom - dp(104), 3f});
+            }
+        }
+        return out;
     }
 
     private void applyPillParams(View view,
@@ -5219,10 +5412,22 @@ public class MainActivity extends Activity implements
         }
     }
 
-    private void setUndoButtonHeight(int minHeight, int padV) {
-        if (undoButton != null
-                && undoButton.getMinHeight() != minHeight) {
-            undoButton.setMinHeight(minHeight);
+    // Undo button height (v1.34): set the LayoutParams
+    // height as well as minHeight — minHeight alone was a
+    // no-op against the fixed dp(48) layout height, so the
+    // tight shrink never happened and the measured bar
+    // height fed the mode flap.
+    private void setUndoButtonHeight(int buttonHeight, int padV) {
+        if (undoButton != null) {
+            if (undoButton.getMinHeight() != buttonHeight) {
+                undoButton.setMinHeight(buttonHeight);
+            }
+            android.view.ViewGroup.LayoutParams lp =
+                    undoButton.getLayoutParams();
+            if (lp != null && lp.height != buttonHeight) {
+                lp.height = buttonHeight;
+                undoButton.setLayoutParams(lp);
+            }
         }
         if (undoBar != null
                 && undoBar.getPaddingTop() != padV) {
@@ -5315,11 +5520,9 @@ public class MainActivity extends Activity implements
             layoutPillStack();
             return;
         }
-        recordPill.setText("\u25CF REC "
-                + formatDuration(recordElapsedMillis())
-                + " \u2022 "
-                + formatDistanceShort(
-                        recordingTrack.distanceMetres()));
+        // Full text here; layoutPillStack shortens it in
+        // tight mode when the cap requires (v1.34).
+        setRecordPillText(false);
         recordPill.setVisibility(View.VISIBLE);
         layoutPillStack();
     }
@@ -5370,11 +5573,17 @@ public class MainActivity extends Activity implements
 
     private void stopRecording() {
         if (!recording) return;
+        // Capture the live elapsed before clearing state, so
+        // the saved duration matches the REC readout (v1.34).
+        long elapsed = recordElapsedMillis();
         recording = false;
         recordHandler.removeCallbacks(recordTickRunnable);
         Track finished = recordingTrack;
         recordingTrack = null;
         recordPauseStart = 0;
+        if (finished != null) {
+            finished.recordedDurationMillis = elapsed;
+        }
         if (finished == null || finished.points.size() < 2) {
             TrackStore.clearRecording(this);
             refreshMapTracks();
@@ -5501,23 +5710,45 @@ public class MainActivity extends Activity implements
         userInteractedWithMap = true;
         followMe = false;
         updateRecenterButton();
-        mapView.fitBounds(minLat, maxLat, minLon, maxLon);
+        // Visible gap in map-view px (v1.34): below the top
+        // card, above the bottom bar, left of the zoom
+        // column, so fitted track ends are not occluded.
+        int gapLeft = dp(12);
+        int gapRight = mapView.getWidth() - dp(12);
+        if (zoomCard != null && zoomCard.getLeft() > 0) {
+            gapRight = Math.min(gapRight,
+                    zoomCard.getLeft() - barInsetLeft - dp(8));
+        }
+        int gapTop = dp(12);
+        if (topPanel != null && topPanel.getBottom() > 0) {
+            gapTop = topPanel.getBottom() - barInsetTop
+                    + dp(8);
+        }
+        int gapBottom = mapView.getHeight() - dp(12);
+        if (bottomBar != null && bottomBar.getTop() > 0) {
+            gapBottom = bottomBar.getTop() - barInsetTop
+                    - dp(8);
+        }
+        mapView.fitBounds(minLat, maxLat, minLon, maxLon,
+                gapLeft, gapTop, gapRight, gapBottom);
     }
 
     private String trackSubtitle(Track track) {
         SimpleDateFormat fmt = new SimpleDateFormat(
                 "yyyy-MM-dd HH:mm", Locale.US);
+        // Distance/duration/hidden first (v1.34) so the
+        // ellipsize eats date/points, not the hidden flag.
         StringBuilder sb = new StringBuilder();
-        if (track.startTime > 0) {
-            sb.append(fmt.format(new Date(track.startTime)));
-            sb.append(" \u2022 ");
-        }
         sb.append(formatDistanceShort(track.distanceMetres()));
         sb.append(" \u2022 ")
                 .append(formatDuration(track.durationMillis()));
+        if (!track.shown) sb.append(" \u2022 hidden");
+        if (track.startTime > 0) {
+            sb.append(" \u2022 ");
+            sb.append(fmt.format(new Date(track.startTime)));
+        }
         sb.append(" \u2022 ").append(track.points.size())
                 .append(" points");
-        if (!track.shown) sb.append(" \u2022 hidden");
         return sb.toString();
     }
 
@@ -6260,7 +6491,7 @@ public class MainActivity extends Activity implements
         if (!dmsCoords) {
             return String.format(Locale.US, "%.6f, %.6f", lat, lon);
         }
-        return dmsPart(lat, "N", "S") + "  " + dmsPart(lon, "E", "W");
+        return dmsPart(lat, "N", "S") + " " + dmsPart(lon, "E", "W");
     }
 
     private String dmsPart(double value, String positive,

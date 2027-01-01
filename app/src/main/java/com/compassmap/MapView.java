@@ -113,7 +113,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.33 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.34 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -464,14 +464,29 @@ public class MapView extends View {
         }
     }
 
-    // Fit a lat/lon bounds in the view (v1.33, track Show on
-    // map / GPX import): centre on the bounds and pick the
-    // zoom that fits both spans with padding, capped at 17
-    // so a tiny track does not slam to max zoom. Bounds may
-    // cross the antimeridian (maxLon > 180 after unwrapping
-    // in the caller); centre longitude wraps back.
+    // Attribution pill width in px (text + padding), so the
+    // pill stack can reserve its slot exactly (v1.34).
+    public int attributionWidthPx() {
+        return (int) Math.ceil(attributionPaint.measureText(
+                "\u00A9 OpenStreetMap contributors"))
+                + (int) dp(16);
+    }
+
+    // Fit a lat/lon bounds in the visible gap (v1.34;
+    // v1.33 used a fixed 170dp vertical allowance, less
+    // than the real top-card + bottom-bar occlusion, so a
+    // height-limiting track's ends landed under the card /
+    // bar). The caller passes the gap rect in view px
+    // (below the top card, above the bottom bar, left of
+    // the zoom column); the bounds are centred in that gap
+    // and zoomed to fit it, capped at 17 so a tiny track
+    // does not slam to max zoom. Bounds may cross the
+    // antimeridian (maxLon > 180 after unwrapping in the
+    // caller); centre longitude wraps back.
     public void fitBounds(double minLat, double maxLat,
-                          double minLon, double maxLon) {
+                          double minLon, double maxLon,
+                          int gapLeft, int gapTop,
+                          int gapRight, int gapBottom) {
         int w = getWidth();
         int h = getHeight();
         if (w == 0 || h == 0) {
@@ -479,12 +494,19 @@ public class MapView extends View {
                     (minLon + maxLon) / 2.0);
             return;
         }
+        if (gapRight - gapLeft < dp(80)
+                || gapBottom - gapTop < dp(80)) {
+            gapLeft = (int) dp(40);
+            gapTop = (int) dp(85);
+            gapRight = w - (int) dp(40);
+            gapBottom = h - (int) dp(85);
+        }
         double xSpan = Math.abs(maxLon - minLon) / 360.0;
         double yTop = latToWorldY(maxLat, 0) / worldSize(0);
         double yBottom = latToWorldY(minLat, 0) / worldSize(0);
         double ySpan = Math.abs(yBottom - yTop);
-        double availW = Math.max(dp(80), w - dp(80)) / labelScale;
-        double availH = Math.max(dp(80), h - dp(170)) / labelScale;
+        double availW = (gapRight - gapLeft) / labelScale;
+        double availH = (gapBottom - gapTop) / labelScale;
         double zoomX = xSpan > 0
                 ? Math.log(availW / (256.0 * xSpan))
                         / Math.log(2.0)
@@ -495,9 +517,21 @@ public class MapView extends View {
                 : 17.0;
         double z = Math.min(zoomX, zoomY);
         if (z > 17.0) z = 17.0;
-        double centreY = (yTop + yBottom) / 2.0 * worldSize(0);
-        setCenter(worldYToLat(centreY, 0),
-                (minLon + maxLon) / 2.0);
+        double zc = clampZoom(z);
+        // Shift the geographic centre so the bounds centre
+        // lands at the gap centre on screen, not the view
+        // centre (which sits under the top card in portrait).
+        double cxBounds = lonToWorldX(
+                (minLon + maxLon) / 2.0, zc);
+        double cyBounds = (yTop + yBottom) / 2.0
+                * worldSize(zc);
+        double gapCx = (gapLeft + gapRight) / 2.0;
+        double gapCy = (gapTop + gapBottom) / 2.0;
+        double cx = cxBounds
+                - (gapCx - w / 2.0) / labelScale;
+        double cy = cyBounds
+                - (gapCy - centerScreenY()) / labelScale;
+        setCenter(worldYToLat(cy, zc), worldXToLon(cx, zc));
         setZoom(z);
     }
 

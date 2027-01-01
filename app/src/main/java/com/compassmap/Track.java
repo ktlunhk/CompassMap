@@ -33,6 +33,11 @@ public class Track {
     public String name;
     public long startTime; // epoch millis
     public boolean shown = true; // drawn on the map
+    // Active recording time captured at Stop (v1.34), so the
+    // saved duration equals the REC elapsed readout the user
+    // just saw. 0 = unknown (imported/recovered track):
+    // durationMillis() then sums point times as before.
+    public long recordedDurationMillis = 0;
     public final ArrayList<Point> points = new ArrayList<Point>();
 
     public Track(String name, long startTime) {
@@ -64,10 +69,16 @@ public class Track {
         return total;
     }
 
-    // Sum of within-segment durations (last-first per segment
-    // via consecutive point times), so background pauses and
-    // GPX segment gaps do not count. 0 when times unknown.
+    // Recorded tracks report the active elapsed captured at
+    // Stop (v1.34): point-time sums disagreed with the live
+    // readout by the seed age, stationary tail, and short
+    // background gaps. Imported/recovered tracks sum
+    // within-segment point times, so GPX segment gaps do
+    // not count. 0 when times unknown.
     public long durationMillis() {
+        if (recordedDurationMillis > 0) {
+            return recordedDurationMillis;
+        }
         long total = 0;
         for (int i = 1; i < points.size(); i++) {
             Point a = points.get(i - 1);

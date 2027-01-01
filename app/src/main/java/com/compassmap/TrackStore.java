@@ -137,6 +137,9 @@ public class TrackStore {
         o.put("name", name);
         o.put("start", track.startTime);
         if (!track.shown) o.put("shown", false);
+        if (track.recordedDurationMillis > 0) {
+            o.put("duration", track.recordedDurationMillis);
+        }
         JSONArray pts = new JSONArray();
         for (int i = 0; i < track.points.size(); i++) {
             Track.Point p = track.points.get(i);
@@ -166,6 +169,8 @@ public class TrackStore {
         if (name.length() > 60) name = name.substring(0, 60);
         Track track = new Track(name, o.optLong("start", 0));
         track.shown = o.optBoolean("shown", true);
+        track.recordedDurationMillis =
+                Math.max(0, o.optLong("duration", 0));
         JSONArray pts = o.optJSONArray("points");
         if (pts == null) return track;
         for (int i = 0; i < pts.length(); i++) {
