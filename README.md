@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.30, versionCode 31): **no signed AAB exists yet** and
+Play status (v1.31, versionCode 32): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,26 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.31 spot + tools improvements**: Spots list gains
+  search (name/note, clear button, no-matches state) and a
+  persisted Distance / Name / Date sort (display order only;
+  distance falls back to date until a location is known).
+  Pins get a colour (six-colour palette in Edit; map pin and
+  list icon follow, hidden stays grey) and an optional note
+  (200 chars, shown in the list and spot options). Spot
+  options gain "Open in maps app" (geo: intent). Tools gains
+  metric/imperial units (every distance/speed/altitude/
+  accuracy readout; metric default unchanged), decimal/DMS
+  coordinates (top row, spot dialogs; tap copies the shown
+  format; share/export stay decimal), a target bearing lock
+  (lock current heading or type a bearing in the displayed
+  °T/°M frame; magenta triangle on the dial, persisted), and
+  a night/red theme (dark-red chrome and dial, tiles dimmed
+  under a dark-red wash while pins/guide/blue dot stay
+  bright; off restores the exact day look). Colour/note/
+  hidden round-trip through Export / Import and undo-delete;
+  older saves load as red/no-note. All offline, no new
+  permissions. versionCode 32.
 - **v1.30 hide spots**: each row in the Spots list has a
   Hide/Show pill — a hidden spot stays saved (greyed in the list,
   marked "hidden") but its pin and label leave the map and take

@@ -109,7 +109,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.30 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.31 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -122,6 +122,10 @@ public class MapView extends View {
     // Attribution pill lifts clear above the undo pill while
     // that is shown (v1.22: lift corrected, was 12dp short).
     private boolean attributionLifted = false;
+    // Night/red theme (v1.31): tiles are dimmed under a dark-red
+    // wash drawn after the tile loop but before pins / guide /
+    // blue dot, so markers stay full-brightness at night.
+    private boolean nightTheme = false;
     private ExecutorService executor;
     private File tileDir;
 
@@ -391,6 +395,30 @@ public class MapView extends View {
         }
     }
 
+    public void setNightTheme(boolean night) {
+        if (nightTheme == night) return;
+        nightTheme = night;
+        if (night) {
+            placeholderPaint.setColor(Color.rgb(43, 24, 20));
+            placeholderLinePaint.setColor(Color.rgb(74, 38, 30));
+            labelPaint.setColor(Color.rgb(255, 180, 162));
+            labelHaloPaint.setColor(Color.rgb(26, 5, 5));
+            attributionPaint.setColor(Color.rgb(255, 154, 133));
+            attributionBgPaint.setColor(Color.argb(215, 35, 8, 6));
+            crosshairPaint.setColor(Color.argb(120, 255, 120, 100));
+        } else {
+            placeholderPaint.setColor(Color.rgb(232, 224, 216));
+            placeholderLinePaint.setColor(Color.rgb(205, 195, 185));
+            labelPaint.setColor(Color.rgb(30, 30, 30));
+            labelHaloPaint.setColor(Color.WHITE);
+            attributionPaint.setColor(Color.rgb(71, 85, 105));
+            attributionBgPaint.setColor(
+                    Color.argb(215, 255, 255, 255));
+            crosshairPaint.setColor(Color.argb(90, 71, 85, 105));
+        }
+        invalidate();
+    }
+
     public void setAttributionLifted(boolean lifted) {
         if (attributionLifted != lifted) {
             attributionLifted = lifted;
@@ -533,7 +561,8 @@ public class MapView extends View {
         int h = getHeight();
         if (w == 0 || h == 0) return;
 
-        canvas.drawColor(Color.rgb(232, 224, 216));
+        canvas.drawColor(nightTheme
+                ? Color.rgb(43, 24, 20) : Color.rgb(232, 224, 216));
 
         int tz = (int) Math.round(zoom);
         if (tz < 0) tz = 0;
@@ -578,6 +607,15 @@ public class MapView extends View {
             }
         }
 
+        if (nightTheme) {
+            // Dark-red wash over the tiles only (v1.31): pins,
+            // guide line, blue dot and attribution draw after
+            // this at full brightness.
+            Paint wash = new Paint();
+            wash.setColor(Color.argb(158, 42, 2, 2));
+            canvas.drawRect(0, 0, w, h, wash);
+        }
+
         float[] pt = new float[2];
 
         // Saved spot pins. Hidden spots (v1.30) draw no pin or
@@ -600,7 +638,8 @@ public class MapView extends View {
                 pinOnScreen[i] = on;
             }
             if (!on) continue;
-            drawPin(canvas, pt[0], pt[1], i == selectedIndex);
+            drawPin(canvas, pt[0], pt[1], i == selectedIndex,
+                    s.color);
             if (zoom >= 12 || i == selectedIndex) {
                 String label = s.name;
                 if (label.length() > 18) {
@@ -700,7 +739,10 @@ public class MapView extends View {
                 attributionPaint);
     }
 
-    private void drawPin(Canvas canvas, float x, float y, boolean selected) {
+    private void drawPin(Canvas canvas, float x, float y,
+                         boolean selected, int colorIndex) {
+        // Per-spot pin colour (v1.31); 0 = original red.
+        pinPaint.setColor(Spot.PIN_COLORS[Spot.clampColor(colorIndex)]);
         canvas.drawOval(new RectF(x - dp(7), y - dp(3), x + dp(7), y + dp(3)),
                 shadowPaint);
         if (selected) {

@@ -37,6 +37,13 @@ public class SpotStore {
                             o.optLong("time", 0));
                     // v1.30: absent in older saves = visible.
                     spot.hidden = o.optBoolean("hidden", false);
+                    // v1.31: absent in older saves = red, no note.
+                    spot.color = Spot.clampColor(o.optInt("color", 0));
+                    String note = o.optString("note", "");
+                    if (note.length() > 200) {
+                        note = note.substring(0, 200);
+                    }
+                    spot.note = note;
                     list.add(spot);
                 } catch (Exception e) {
                     // Skip this entry, keep the others.
@@ -76,6 +83,13 @@ public class SpotStore {
                     o.put("lon", spot.lon);
                     o.put("time", spot.time);
                     if (spot.hidden) o.put("hidden", true);
+                    int color = Spot.clampColor(spot.color);
+                    if (color != 0) o.put("color", color);
+                    String note = spot.note == null ? "" : spot.note;
+                    if (note.length() > 200) {
+                        note = note.substring(0, 200);
+                    }
+                    if (note.length() > 0) o.put("note", note);
                     arr.put(o);
                 } catch (Exception e) {
                     // Skip this entry, keep the others.

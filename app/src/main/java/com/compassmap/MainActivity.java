@@ -33,7 +33,10 @@ import android.os.Looper;
 import android.os.Vibrator;
 import android.util.TypedValue;
 import android.provider.Settings;
+import android.text.Editable;
 import android.text.InputFilter;
+import android.text.InputType;
+import android.text.TextWatcher;
 import android.text.TextUtils;
 import android.view.Gravity;
 import android.view.HapticFeedbackConstants;
@@ -73,6 +76,9 @@ import java.util.regex.Pattern;
 //  - Share current location, save spots (current place or long-press the
 //    map), then show / share / delete them from the Spots list
 // Plain Java, no AndroidX, no lambdas. minSdk 21, targetSdk 36
+// v1.31: spot sort/search/pin colours/notes, open in maps
+// app, metric/imperial units, decimal/DMS coordinates,
+// target bearing lock, night/red theme.
 // v1.28: compass tools (true/magnetic north, accuracy dot +
 // calibration guide, magnetic field strength, sunrise/sunset +
 // sun marker, Qibla marker), altitude/speed always in detail line.
@@ -132,6 +138,15 @@ public class MainActivity extends Activity implements
     private LinearLayout chipRow3;
     private Button helpButton;
     private Button infoButton;
+    // Kept for night-theme recolouring of persistent chrome (v1.31).
+    private TextView titleText;
+    private Button goButton;
+    private Button zoomInButton;
+    private Button zoomOutButton;
+    private View zoomDivider1;
+    private View zoomDivider2;
+    private Button undoButton;
+    private GradientDrawable compassBg;
     private FrameLayout.LayoutParams compassParams;
     private FrameLayout.LayoutParams topParams;
     private FrameLayout.LayoutParams zoomParams;
@@ -182,6 +197,150 @@ public class MainActivity extends Activity implements
     private static final int COLOR_CARD = Color.argb(244, 255, 255, 255);
     private static final int COLOR_STROKE = Color.rgb(226, 232, 240);
     private static final int COLOR_CHIP_BG = Color.rgb(238, 244, 255);
+
+    // Night/red theme palette (v1.31). Every chrome colour goes
+    // through these helpers: day returns the exact v1.30 colour,
+    // night returns the dark-red equivalent. Dialogs are built
+    // fresh each open, so they theme automatically; persistent
+    // chrome is recoloured by applyNightTheme().
+    private int inkColor() {
+        return nightTheme ? Color.rgb(255, 180, 162) : COLOR_INK;
+    }
+    private int mutedColor() {
+        return nightTheme ? Color.rgb(196, 106, 90) : COLOR_MUTED;
+    }
+    private int accentColor() {
+        return nightTheme ? Color.rgb(214, 58, 42) : COLOR_ACCENT;
+    }
+    private int accentDarkColor() {
+        return nightTheme ? Color.rgb(255, 138, 117)
+                : COLOR_ACCENT_DARK;
+    }
+    private int cardColor() {
+        return nightTheme ? Color.argb(244, 26, 6, 6) : COLOR_CARD;
+    }
+    private int strokeColor() {
+        return nightTheme ? Color.rgb(90, 31, 26) : COLOR_STROKE;
+    }
+    private int chipBgColor() {
+        return nightTheme ? Color.rgb(53, 17, 14) : COLOR_CHIP_BG;
+    }
+    private int dialogBgColor() {
+        return nightTheme ? Color.rgb(26, 6, 6) : Color.WHITE;
+    }
+    private int surfaceColor() {
+        return nightTheme ? Color.rgb(42, 13, 11)
+                : Color.rgb(238, 242, 247);
+    }
+    private int surfacePressedColor() {
+        return nightTheme ? Color.rgb(67, 23, 19)
+                : Color.rgb(219, 228, 240);
+    }
+    private int rowBgColor() {
+        return nightTheme ? Color.rgb(33, 9, 8)
+                : Color.rgb(248, 250, 252);
+    }
+    private int softButtonColor() {
+        return nightTheme ? Color.rgb(42, 13, 11)
+                : Color.rgb(241, 245, 249);
+    }
+    private int inputStrokeColor() {
+        return nightTheme ? Color.rgb(90, 31, 26)
+                : Color.rgb(203, 213, 225);
+    }
+    private int hintColor() {
+        return nightTheme ? Color.rgb(168, 90, 78)
+                : Color.rgb(148, 163, 184);
+    }
+    private int warnBgColor() {
+        return nightTheme ? Color.rgb(67, 35, 8)
+                : Color.rgb(254, 243, 199);
+    }
+    private int warnFgColor() {
+        return nightTheme ? Color.rgb(255, 196, 110)
+                : Color.rgb(146, 64, 14);
+    }
+    private int dangerBgColor() {
+        return nightTheme ? Color.rgb(74, 21, 18)
+                : Color.rgb(254, 226, 226);
+    }
+    private int dangerFgColor() {
+        return nightTheme ? Color.rgb(255, 138, 117)
+                : Color.rgb(153, 27, 27);
+    }
+    private int dangerIconFgColor() {
+        return nightTheme ? Color.rgb(255, 110, 95)
+                : Color.rgb(211, 47, 47);
+    }
+    private int guideBgColor() {
+        return nightTheme ? Color.rgb(51, 20, 8)
+                : Color.rgb(255, 247, 237);
+    }
+    private int guideStrokeColor() {
+        return nightTheme ? Color.rgb(154, 70, 30)
+                : Color.rgb(253, 186, 116);
+    }
+    private int guideTextColor() {
+        return nightTheme ? Color.rgb(255, 176, 130)
+                : Color.rgb(154, 52, 18);
+    }
+    private int guideSoftColor() {
+        return nightTheme ? Color.rgb(67, 30, 12)
+                : Color.rgb(255, 237, 213);
+    }
+    private int guideSoftPressedColor() {
+        return nightTheme ? Color.rgb(92, 42, 16)
+                : Color.rgb(254, 215, 170);
+    }
+    private int successBgColor() {
+        return nightTheme ? Color.rgb(18, 46, 28)
+                : Color.rgb(220, 252, 231);
+    }
+    private int successFgColor() {
+        return nightTheme ? Color.rgb(110, 220, 150)
+                : Color.rgb(22, 101, 52);
+    }
+    private int accentSoftColor() {
+        return nightTheme ? Color.rgb(53, 17, 14)
+                : Color.rgb(234, 241, 254);
+    }
+    private int accentSoftPressedColor() {
+        return nightTheme ? Color.rgb(74, 26, 20)
+                : Color.rgb(214, 228, 252);
+    }
+    private int sunBgColor() {
+        return nightTheme ? Color.rgb(66, 52, 8)
+                : Color.rgb(254, 249, 195);
+    }
+    private int sunFgColor() {
+        return nightTheme ? Color.rgb(255, 214, 110)
+                : Color.rgb(161, 98, 7);
+    }
+    private int undoBgColor() {
+        return nightTheme ? Color.rgb(42, 13, 11) : COLOR_INK;
+    }
+    private int undoActionColor() {
+        return nightTheme ? Color.rgb(255, 154, 133)
+                : Color.rgb(147, 197, 253);
+    }
+    private int rootBgColor() {
+        return nightTheme ? Color.rgb(18, 4, 4)
+                : Color.rgb(248, 250, 252);
+    }
+    // Light tint of a pin colour for list icon circles; dark
+    // tint at night so the coloured glyph still reads.
+    private int pinTintColor(int colorIndex) {
+        int base = Spot.PIN_COLORS[Spot.clampColor(colorIndex)];
+        float f = nightTheme ? 0.32f : 0.16f;
+        int bg = nightTheme ? Color.rgb(26, 6, 6) : Color.WHITE;
+        int r = Math.round(Color.red(bg)
+                + (Color.red(base) - Color.red(bg)) * f);
+        int g = Math.round(Color.green(bg)
+                + (Color.green(base) - Color.green(bg)) * f);
+        int b = Math.round(Color.blue(bg)
+                + (Color.blue(base) - Color.blue(bg)) * f);
+        return Color.rgb(r, g, b);
+    }
 
     private LocationManager locationManager;
     private SensorManager sensorManager;
@@ -257,6 +416,15 @@ public class MainActivity extends Activity implements
     private boolean magneticNorth = false;
     private boolean sunMarkerOn = true;
     private boolean qiblaMarkerOn = false;
+    // v1.31 improvements, all persisted in compassmap_ui.
+    private boolean imperialUnits = false; // default metric
+    private boolean dmsCoords = false; // default decimal degrees
+    private boolean nightTheme = false; // default off
+    private boolean hasTargetBearing = false;
+    private float targetBearingTrue = 0f; // true-north frame
+    // Spots list sort: 0 distance (default, as before),
+    // 1 name, 2 date (newest first). Display order only.
+    private int spotSortMode = 0;
     // Sensor accuracy per source (SensorManager SENSOR_STATUS_*,
     // -1 = not reported yet) and the rotation-vector heading
     // accuracy estimate in radians (-1 = unknown).
@@ -273,6 +441,8 @@ public class MainActivity extends Activity implements
     private TextView toolsSunText = null;
     private TextView toolsDeclinationText = null;
     private TextView toolsQiblaSubText = null;
+    private TextView toolsTargetText = null;
+    private TextView toolsTargetPill = null;
     private Dialog calibDialog = null;
     private TextView calibStatusText = null;
     private String lastToolsFieldText = null;
@@ -286,6 +456,29 @@ public class MainActivity extends Activity implements
 
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        // Load UI prefs before building any view (v1.31) so the
+        // night palette, units and coordinate format apply to
+        // the very first frame, not after a flash of day colours.
+        SharedPreferences earlyPrefs = getSharedPreferences(
+                "compassmap_ui", Context.MODE_PRIVATE);
+        labelScaleIndex = earlyPrefs.getInt("label_scale_index_v2",
+                LABEL_SCALE_DEFAULT);
+        if (labelScaleIndex < 0
+                || labelScaleIndex >= LABEL_SCALES.length) {
+            labelScaleIndex = LABEL_SCALE_DEFAULT;
+        }
+        keepScreenOnWhileGuiding = earlyPrefs.getBoolean(
+                "keep_screen_on_guide", true);
+        magneticNorth = earlyPrefs.getBoolean("north_magnetic", false);
+        sunMarkerOn = earlyPrefs.getBoolean("sun_marker", true);
+        qiblaMarkerOn = earlyPrefs.getBoolean("qibla_marker", false);
+        imperialUnits = earlyPrefs.getBoolean("units_imperial", false);
+        dmsCoords = earlyPrefs.getBoolean("coords_dms", false);
+        nightTheme = earlyPrefs.getBoolean("night_theme", false);
+        hasTargetBearing = earlyPrefs.getBoolean("target_on", false);
+        targetBearingTrue = earlyPrefs.getFloat("target_bearing", 0f);
+        spotSortMode = earlyPrefs.getInt("spot_sort", 0);
+        if (spotSortMode < 0 || spotSortMode > 2) spotSortMode = 0;
         if (Build.VERSION.SDK_INT >= 21) {
             Window window = getWindow();
             // On Android 15+ (targetSdk 35+) the app draws edge to edge
@@ -305,7 +498,7 @@ public class MainActivity extends Activity implements
         // Clean solid colour behind the status/navigation bars: the
         // map itself is inset inside the bars (v1.20), so no tiles or
         // labels draw under the system icons.
-        root.setBackgroundColor(Color.rgb(248, 250, 252));
+        root.setBackgroundColor(rootBgColor());
 
         mapView = new MapView(this);
         mapView.setMapListener(this);
@@ -362,7 +555,7 @@ public class MainActivity extends Activity implements
         // Top info card: floating, rounded, with a GPS status pill.
         topPanel = new LinearLayout(this);
         topPanel.setOrientation(LinearLayout.VERTICAL);
-        topPanel.setBackground(roundedBg(COLOR_CARD, 18, COLOR_STROKE));
+        topPanel.setBackground(roundedBg(cardColor(), 18, strokeColor()));
         topPanel.setElevation(dp(8));
         topPanel.setPadding(dp(16), dp(12), dp(16), dp(12));
 
@@ -371,16 +564,17 @@ public class MainActivity extends Activity implements
         titleRow.setGravity(Gravity.CENTER_VERTICAL);
 
         TextView title = new TextView(this);
+        titleText = title;
         title.setText("Compass Map");
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(COLOR_INK);
+        title.setTextColor(inkColor());
         title.setSingleLine(true);
         title.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(title, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        Button goButton = new Button(this);
+        goButton = new Button(this);
         goButton.setText("Go");
         goButton.setId(ID_GO);
         goButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
@@ -390,7 +584,7 @@ public class MainActivity extends Activity implements
         goButton.setPadding(0, 0, 0, 0);
         goButton.setStateListAnimator(null);
         goButton.setElevation(0);
-        goButton.setBackground(buttonBg(COLOR_ACCENT, COLOR_ACCENT_DARK, 999));
+        goButton.setBackground(buttonBg(accentColor(), accentDarkColor(), 999));
         goButton.setOnClickListener(this);
         goButton.setContentDescription("Go to coordinates");
         goButton.setMinWidth(dp(48));
@@ -406,12 +600,12 @@ public class MainActivity extends Activity implements
         helpButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         helpButton.setAllCaps(false);
         helpButton.setTypeface(Typeface.DEFAULT_BOLD);
-        helpButton.setTextColor(COLOR_MUTED);
+        helpButton.setTextColor(mutedColor());
         helpButton.setPadding(0, 0, 0, 0);
         helpButton.setStateListAnimator(null);
         helpButton.setElevation(0);
-        helpButton.setBackground(buttonBg(Color.rgb(241, 245, 249),
-                Color.rgb(226, 232, 240), 999));
+        helpButton.setBackground(buttonBg(softButtonColor(),
+                strokeColor(), 999));
         helpButton.setOnClickListener(this);
         helpButton.setContentDescription("Help, gestures and buttons");
         helpButton.setMinWidth(dp(48));
@@ -427,12 +621,12 @@ public class MainActivity extends Activity implements
         infoButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         infoButton.setAllCaps(false);
         infoButton.setTypeface(Typeface.create("serif", Typeface.ITALIC));
-        infoButton.setTextColor(COLOR_MUTED);
+        infoButton.setTextColor(mutedColor());
         infoButton.setPadding(0, 0, 0, 0);
         infoButton.setStateListAnimator(null);
         infoButton.setElevation(0);
-        infoButton.setBackground(buttonBg(Color.rgb(241, 245, 249),
-                Color.rgb(226, 232, 240), 999));
+        infoButton.setBackground(buttonBg(softButtonColor(),
+                strokeColor(), 999));
         infoButton.setOnClickListener(this);
         infoButton.setContentDescription("About and privacy");
         infoButton.setMinWidth(dp(48));
@@ -447,13 +641,13 @@ public class MainActivity extends Activity implements
         statusPill.setSingleLine(true);
         topPanel.addView(titleRow);
         setGpsStatus("\u25CF Searching",
-                Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                warnBgColor(), warnFgColor());
 
         infoText = new TextView(this);
         infoText.setText("Waiting for GPS fix...");
         infoText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         infoText.setTypeface(Typeface.MONOSPACE);
-        infoText.setTextColor(COLOR_INK);
+        infoText.setTextColor(inkColor());
         infoText.setSingleLine(true);
         infoText.setEllipsize(TextUtils.TruncateAt.END);
         // Tap target (tap copies coordinates), text centred in
@@ -471,8 +665,7 @@ public class MainActivity extends Activity implements
                     return;
                 }
                 copyToClipboard("Compass Map coordinates",
-                        String.format(Locale.US, "%.6f, %.6f",
-                                curLat, curLon));
+                        formatCoordinates(curLat, curLon));
                 toast("Coordinates copied.");
             }
         });
@@ -485,7 +678,7 @@ public class MainActivity extends Activity implements
         detailText = new TextView(this);
         detailText.setText("Drag to explore, pinch to zoom. Long-press to save a spot.");
         detailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        detailText.setTextColor(COLOR_MUTED);
+        detailText.setTextColor(mutedColor());
         // One line always (v1.28): the accuracy/altitude/speed
         // readout must never wrap and grow the top card.
         detailText.setSingleLine(true);
@@ -551,8 +744,8 @@ public class MainActivity extends Activity implements
         guideBar = new LinearLayout(this);
         guideBar.setOrientation(LinearLayout.HORIZONTAL);
         guideBar.setGravity(Gravity.CENTER_VERTICAL);
-        guideBar.setBackground(roundedBg(Color.rgb(255, 247, 237), 12,
-                Color.rgb(253, 186, 116)));
+        guideBar.setBackground(roundedBg(guideBgColor(), 12,
+                guideStrokeColor()));
         guideBar.setPadding(dp(11), dp(4), dp(6), dp(4));
         guideBar.setVisibility(View.GONE);
         // Name and directions are separate lines (v1.22): a long
@@ -565,7 +758,7 @@ public class MainActivity extends Activity implements
         guideText = new TextView(this);
         guideText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         guideText.setTypeface(Typeface.DEFAULT_BOLD);
-        guideText.setTextColor(Color.rgb(154, 52, 18));
+        guideText.setTextColor(guideTextColor());
         guideText.setSingleLine(true);
         guideText.setEllipsize(TextUtils.TruncateAt.END);
         guideTexts.addView(guideText, new LinearLayout.LayoutParams(
@@ -574,7 +767,7 @@ public class MainActivity extends Activity implements
         guideDetailText = new TextView(this);
         guideDetailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         guideDetailText.setTypeface(Typeface.DEFAULT_BOLD);
-        guideDetailText.setTextColor(Color.rgb(154, 52, 18));
+        guideDetailText.setTextColor(guideTextColor());
         guideDetailText.setMaxLines(3);
         guideDetailText.setEllipsize(TextUtils.TruncateAt.END);
         guideTexts.addView(guideDetailText,
@@ -622,14 +815,14 @@ public class MainActivity extends Activity implements
         guideCloseButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         guideCloseButton.setAllCaps(false);
         guideCloseButton.setTypeface(Typeface.DEFAULT_BOLD);
-        guideCloseButton.setTextColor(Color.rgb(154, 52, 18));
+        guideCloseButton.setTextColor(guideTextColor());
         guideCloseButton.setPadding(0, 0, 0, 0);
         guideCloseButton.setStateListAnimator(null);
         guideCloseButton.setElevation(0);
         guideCloseButton.setMinWidth(dp(48));
         guideCloseButton.setMinHeight(dp(48));
         guideCloseButton.setBackground(buttonBg(
-                Color.rgb(255, 237, 213), Color.rgb(254, 215, 170), 999));
+                guideSoftColor(), guideSoftPressedColor(), 999));
         guideCloseButton.setContentDescription("Stop guiding");
         guideCloseButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -658,21 +851,25 @@ public class MainActivity extends Activity implements
         // dragged anywhere on the map (double-tap it to reset position).
         zoomCard = new LinearLayout(this);
         zoomCard.setOrientation(LinearLayout.VERTICAL);
-        zoomCard.setBackground(roundedBg(COLOR_CARD, 16, COLOR_STROKE));
+        zoomCard.setBackground(roundedBg(cardColor(), 16, strokeColor()));
         zoomCard.setElevation(dp(6));
         zoomCard.setPadding(0, dp(4), 0, dp(4));
-        zoomCard.addView(makeZoomButton("+", ID_ZOOM_IN),
+        zoomInButton = makeZoomButton("+", ID_ZOOM_IN);
+        zoomCard.addView(zoomInButton,
                 new LinearLayout.LayoutParams(dp(60), dp(48)));
         View divider = new View(this);
-        divider.setBackgroundColor(COLOR_STROKE);
+        zoomDivider1 = divider;
+        divider.setBackgroundColor(strokeColor());
         LinearLayout.LayoutParams dividerParams =
                 new LinearLayout.LayoutParams(dp(38), dp(1));
         dividerParams.gravity = Gravity.CENTER_HORIZONTAL;
         zoomCard.addView(divider, dividerParams);
-        zoomCard.addView(makeZoomButton("\u2212", ID_ZOOM_OUT),
+        zoomOutButton = makeZoomButton("\u2212", ID_ZOOM_OUT);
+        zoomCard.addView(zoomOutButton,
                 new LinearLayout.LayoutParams(dp(60), dp(48)));
         View divider2 = new View(this);
-        divider2.setBackgroundColor(COLOR_STROKE);
+        zoomDivider2 = divider2;
+        divider2.setBackgroundColor(strokeColor());
         LinearLayout.LayoutParams divider2Params =
                 new LinearLayout.LayoutParams(dp(38), dp(1));
         divider2Params.gravity = Gravity.CENTER_HORIZONTAL;
@@ -682,7 +879,7 @@ public class MainActivity extends Activity implements
         labelsButton.setLineSpacing(0, 0.9f);
         labelsButton.setTypeface(
                 Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        labelsButton.setTextColor(COLOR_ACCENT);
+        labelsButton.setTextColor(accentColor());
         labelsButton.setOnLongClickListener(new View.OnLongClickListener() {
             public boolean onLongClick(View v) {
                 labelScaleIndex = LABEL_SCALE_DEFAULT;
@@ -710,9 +907,9 @@ public class MainActivity extends Activity implements
         root.addView(zoomCard, zoomParams);
 
         compassView = new CompassView(this);
-        GradientDrawable compassBg = new GradientDrawable();
+        compassBg = new GradientDrawable();
         compassBg.setShape(GradientDrawable.OVAL);
-        compassBg.setColor(COLOR_CARD);
+        compassBg.setColor(cardColor());
         compassView.setBackground(compassBg);
         // Highest elevation of any overlay (top card 8, zoom 6,
         // bottom bar 10, undo pill 12): the compass must render
@@ -732,7 +929,7 @@ public class MainActivity extends Activity implements
         // Bottom action bar: floating card, Center is the primary action.
         bottomBar = new LinearLayout(this);
         bottomBar.setOrientation(LinearLayout.HORIZONTAL);
-        bottomBar.setBackground(roundedBg(COLOR_CARD, 20, COLOR_STROKE));
+        bottomBar.setBackground(roundedBg(cardColor(), 20, strokeColor()));
         bottomBar.setElevation(dp(10));
         bottomBar.setPadding(dp(8), dp(8), dp(8), dp(8));
 
@@ -753,7 +950,7 @@ public class MainActivity extends Activity implements
                 buttonParams(1.0f));
         Button toolsButton = makeButton("\u2726 Tools", ID_TOOLS, false);
         toolsButton.setContentDescription("Compass tools: north mode, "
-                + "accuracy, calibration, sun and Qibla");
+                + "accuracy, calibration, markers, units, night");
         bottomBar.addView(toolsButton, buttonParams(1.0f));
 
         final FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
@@ -767,7 +964,8 @@ public class MainActivity extends Activity implements
         undoBar = new LinearLayout(this);
         undoBar.setOrientation(LinearLayout.HORIZONTAL);
         undoBar.setGravity(Gravity.CENTER_VERTICAL);
-        undoBar.setBackground(roundedBg(COLOR_INK, 999, 0));
+        undoBar.setBackground(roundedBg(undoBgColor(), 999,
+                nightTheme ? strokeColor() : 0));
         undoBar.setElevation(dp(12));
         undoBar.setPadding(dp(16), dp(4), dp(6), dp(4));
         undoBar.setVisibility(View.GONE);
@@ -778,18 +976,18 @@ public class MainActivity extends Activity implements
         undoText.setEllipsize(TextUtils.TruncateAt.END);
         undoBar.addView(undoText, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        Button undoButton = new Button(this);
+        undoButton = new Button(this);
         undoButton.setText("Undo");
         undoButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         undoButton.setAllCaps(false);
         undoButton.setTypeface(Typeface.DEFAULT_BOLD);
-        undoButton.setTextColor(Color.rgb(147, 197, 253));
+        undoButton.setTextColor(undoActionColor());
         undoButton.setPadding(dp(14), 0, dp(14), 0);
         undoButton.setStateListAnimator(null);
         undoButton.setElevation(0);
         undoButton.setMinHeight(dp(48));
         undoButton.setBackground(buttonBg(Color.TRANSPARENT,
-                Color.rgb(51, 65, 85), 999));
+                surfacePressedColor(), 999));
         undoButton.setContentDescription("Undo delete spot");
         undoButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -905,23 +1103,14 @@ public class MainActivity extends Activity implements
         spots = SpotStore.load(this);
         refreshMapSpots();
 
-        SharedPreferences uiPrefs =
-                getSharedPreferences("compassmap_ui", Context.MODE_PRIVATE);
-        labelScaleIndex = uiPrefs.getInt("label_scale_index_v2",
-                LABEL_SCALE_DEFAULT);
-        if (labelScaleIndex < 0 || labelScaleIndex >= LABEL_SCALES.length) {
-            labelScaleIndex = LABEL_SCALE_DEFAULT;
-        }
+        // Prefs were loaded before the UI was built (v1.31);
+        // apply them to the views now.
         mapView.setLabelScale(LABEL_SCALES[labelScaleIndex]);
         updateLabelsButton(); // show the % from the start, not just "Aa"
-        keepScreenOnWhileGuiding = uiPrefs.getBoolean(
-                "keep_screen_on_guide", true);
         updateScreenButton();
-        // Compass tools toggles (v1.28).
-        magneticNorth = uiPrefs.getBoolean("north_magnetic", false);
-        sunMarkerOn = uiPrefs.getBoolean("sun_marker", true);
-        qiblaMarkerOn = uiPrefs.getBoolean("qibla_marker", false);
         compassView.setMagneticNorth(magneticNorth);
+        refreshTargetMarker();
+        applyNightTheme();
         compassView.setContentDescription("Compass. Drag to move, "
                 + "double-tap to reset position. "
                 + (magneticNorth ? "Magnetic north." : "True north."));
@@ -958,13 +1147,17 @@ public class MainActivity extends Activity implements
     // some OEM builds throw here, and bar icons must never stop
     // the app from opening.
     private void applySystemBarAppearance() {
-        // Transparent bars (set in onCreate) pair with dark icons;
-        // never light icons over a light / transparent bar.
+        // Transparent bars (set in onCreate) pair with dark icons
+        // over the light map; at night (v1.31) the icons go light
+        // over the dark-red map instead.
         try {
             if (Build.VERSION.SDK_INT >= 23) {
-                int flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
-                if (Build.VERSION.SDK_INT >= 26) {
-                    flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                int flags = 0;
+                if (!nightTheme) {
+                    flags = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR;
+                    if (Build.VERSION.SDK_INT >= 26) {
+                        flags |= View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+                    }
                 }
                 getWindow().getDecorView().setSystemUiVisibility(flags);
             }
@@ -976,17 +1169,200 @@ public class MainActivity extends Activity implements
             WindowInsetsController controller =
                     getWindow().getInsetsController();
             if (controller != null) {
-                controller.setSystemBarsAppearance(
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                int appearance = nightTheme ? 0
+                        : WindowInsetsController
+                                        .APPEARANCE_LIGHT_STATUS_BARS
                                 | WindowInsetsController
-                                        .APPEARANCE_LIGHT_NAVIGATION_BARS,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                        .APPEARANCE_LIGHT_NAVIGATION_BARS;
+                controller.setSystemBarsAppearance(appearance,
+                        WindowInsetsController
+                                        .APPEARANCE_LIGHT_STATUS_BARS
                                 | WindowInsetsController
                                         .APPEARANCE_LIGHT_NAVIGATION_BARS);
             }
         } catch (Throwable ignored) {
             // Cosmetic only.
         }
+    }
+
+    // ---------- Night/red theme (v1.31) ----------
+
+    // Recolour persistent chrome from the palette helpers.
+    // Dialogs are rebuilt on each open, so they pick the theme
+    // up automatically; the map wash and dial palette live in
+    // MapView / CompassView. No layout changes, colours only.
+    private void applyNightTheme() {
+        if (rootView != null) {
+            rootView.setBackgroundColor(rootBgColor());
+        }
+        if (topPanel != null) {
+            topPanel.setBackground(roundedBg(cardColor(), 18,
+                    strokeColor()));
+        }
+        if (titleText != null) titleText.setTextColor(inkColor());
+        if (goButton != null) {
+            goButton.setBackground(buttonBg(accentColor(),
+                    accentDarkColor(), 999));
+        }
+        if (helpButton != null) {
+            helpButton.setTextColor(mutedColor());
+            helpButton.setBackground(buttonBg(softButtonColor(),
+                    strokeColor(), 999));
+        }
+        if (infoButton != null) {
+            infoButton.setTextColor(mutedColor());
+            infoButton.setBackground(buttonBg(softButtonColor(),
+                    strokeColor(), 999));
+        }
+        if (infoText != null) infoText.setTextColor(inkColor());
+        if (detailText != null) detailText.setTextColor(mutedColor());
+        if (compassText != null) {
+            compassText.setTextColor(accentDarkColor());
+            compassText.setBackground(roundedBg(chipBgColor(),
+                    999, 0));
+        }
+        refreshStatusPill();
+        if (guideBar != null) {
+            guideBar.setBackground(roundedBg(guideBgColor(), 12,
+                    guideStrokeColor()));
+        }
+        if (guideText != null) {
+            guideText.setTextColor(guideTextColor());
+        }
+        if (guideDetailText != null) {
+            guideDetailText.setTextColor(guideTextColor());
+        }
+        updateScreenButton();
+        if (guideCloseButton != null) {
+            guideCloseButton.setTextColor(guideTextColor());
+            guideCloseButton.setBackground(buttonBg(guideSoftColor(),
+                    guideSoftPressedColor(), 999));
+        }
+        if (zoomCard != null) {
+            zoomCard.setBackground(roundedBg(cardColor(), 16,
+                    strokeColor()));
+        }
+        if (zoomDivider1 != null) {
+            zoomDivider1.setBackgroundColor(strokeColor());
+        }
+        if (zoomDivider2 != null) {
+            zoomDivider2.setBackgroundColor(strokeColor());
+        }
+        if (zoomInButton != null) {
+            zoomInButton.setTextColor(inkColor());
+            zoomInButton.setBackground(buttonBg(Color.TRANSPARENT,
+                    surfaceColor(), 12));
+        }
+        if (zoomOutButton != null) {
+            zoomOutButton.setTextColor(inkColor());
+            zoomOutButton.setBackground(buttonBg(Color.TRANSPARENT,
+                    surfaceColor(), 12));
+        }
+        if (labelsButton != null) {
+            labelsButton.setTextColor(accentColor());
+            labelsButton.setBackground(buttonBg(Color.TRANSPARENT,
+                    surfaceColor(), 12));
+        }
+        if (compassBg != null) compassBg.setColor(cardColor());
+        if (compassView != null) {
+            compassView.setNightTheme(nightTheme);
+        }
+        if (mapView != null) mapView.setNightTheme(nightTheme);
+        if (bottomBar != null) {
+            bottomBar.setBackground(roundedBg(cardColor(), 20,
+                    strokeColor()));
+            for (int i = 0; i < bottomBar.getChildCount(); i++) {
+                View child = bottomBar.getChildAt(i);
+                if (child instanceof Button
+                        && child != recenterButton) {
+                    Button b = (Button) child;
+                    b.setTextColor(inkColor());
+                    b.setBackground(buttonBg(surfaceColor(),
+                            surfacePressedColor(), 14));
+                }
+            }
+        }
+        updateRecenterButton(); // recenter + follow chip colours
+        if (undoBar != null) {
+            undoBar.setBackground(roundedBg(undoBgColor(), 999,
+                    nightTheme ? strokeColor() : 0));
+        }
+        if (undoButton != null) {
+            undoButton.setTextColor(undoActionColor());
+            undoButton.setBackground(buttonBg(Color.TRANSPARENT,
+                    surfacePressedColor(), 999));
+        }
+        applySystemBarAppearance();
+    }
+
+    // Status pill colours derive from its text, so a theme
+    // toggle can recolour it without storing the old palette.
+    private void refreshStatusPill() {
+        if (statusPill == null || statusPill.getText() == null) {
+            return;
+        }
+        String text = statusPill.getText().toString();
+        if (text.indexOf("Fixed") >= 0) {
+            statusPill.setTextColor(successFgColor());
+            statusPill.setBackground(roundedBg(successBgColor(),
+                    999, 0));
+        } else if (text.indexOf("No permission") >= 0) {
+            statusPill.setTextColor(dangerFgColor());
+            statusPill.setBackground(roundedBg(dangerBgColor(),
+                    999, 0));
+        } else {
+            statusPill.setTextColor(warnFgColor());
+            statusPill.setBackground(roundedBg(warnBgColor(),
+                    999, 0));
+        }
+    }
+
+    private void setNightTheme(boolean night) {
+        nightTheme = night;
+        SharedPreferences prefs = getSharedPreferences(
+                "compassmap_ui", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("night_theme", night).apply();
+        applyNightTheme();
+    }
+
+    // Target bearing marker (v1.31): stored true, displayed in
+    // the selected north frame like the guide marker. Shown
+    // even without a GPS fix (declination 0 until known).
+    private void refreshTargetMarker() {
+        if (compassView == null) return;
+        compassView.setTargetBearing(
+                displayBearing(targetBearingTrue), hasTargetBearing);
+    }
+
+    private void setTargetBearing(float trueDegrees) {
+        targetBearingTrue = ((trueDegrees % 360f) + 360f) % 360f;
+        hasTargetBearing = true;
+        SharedPreferences prefs = getSharedPreferences(
+                "compassmap_ui", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("target_on", true)
+                .putFloat("target_bearing", targetBearingTrue)
+                .apply();
+        refreshTargetMarker();
+        updateToolsLiveRows();
+    }
+
+    private void clearTargetBearing() {
+        hasTargetBearing = false;
+        SharedPreferences prefs = getSharedPreferences(
+                "compassmap_ui", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("target_on", false).apply();
+        refreshTargetMarker();
+        updateToolsLiveRows();
+    }
+
+    // Re-run the location readout after a units / coordinate
+    // format change, without moving the map.
+    private void refreshLocationReadout() {
+        if (lastLocation != null && hasLocation) {
+            applyLocation(lastLocation, lastKnownOnly);
+        }
+        lastGuideText = null;
+        updateGuide();
     }
 
 
@@ -1291,18 +1667,18 @@ public class MainActivity extends Activity implements
             final Dialog dialog = createDialog();
             LinearLayout card = dialogCard();
             card.addView(dialogHeader("\u26A0",
-                    Color.rgb(254, 226, 226), Color.rgb(153, 27, 27),
+                    dangerBgColor(), dangerFgColor(),
                     "Compass Map stopped last time",
                     "Please screenshot this, or tap Copy and send the text."));
             TextView traceView = new TextView(this);
             traceView.setText(trace);
             traceView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
             traceView.setTypeface(Typeface.MONOSPACE);
-            traceView.setTextColor(Color.rgb(51, 65, 85));
+            traceView.setTextColor(mutedColor());
             traceView.setTextIsSelectable(true);
             traceView.setPadding(dp(12), dp(12), dp(12), dp(12));
             traceView.setBackground(roundedBg(
-                    Color.rgb(248, 250, 252), 14, COLOR_STROKE));
+                    rowBgColor(), 14, strokeColor()));
             ScrollView scroll = new ScrollView(this);
             keepOwnTouches(scroll);
             scroll.addView(traceView);
@@ -1312,8 +1688,8 @@ public class MainActivity extends Activity implements
             scrollParams.topMargin = dp(14);
             card.addView(scroll, scrollParams);
             Button copy = makeDialogButton("Copy error",
-                    Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                    COLOR_INK, new View.OnClickListener() {
+                    surfaceColor(), surfacePressedColor(),
+                    inkColor(), new View.OnClickListener() {
                         public void onClick(View v) {
                             android.content.ClipboardManager clipboard =
                                     (android.content.ClipboardManager)
@@ -1328,7 +1704,7 @@ public class MainActivity extends Activity implements
                         }
                     });
             Button close = makeDialogButton("Close",
-                    COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                    accentColor(), accentDarkColor(), Color.WHITE,
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
@@ -1367,8 +1743,8 @@ public class MainActivity extends Activity implements
         chip.setText(text);
         chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
         chip.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        chip.setTextColor(COLOR_ACCENT_DARK);
-        chip.setBackground(roundedBg(COLOR_CHIP_BG, 999, 0));
+        chip.setTextColor(accentDarkColor());
+        chip.setBackground(roundedBg(chipBgColor(), 999, 0));
         chip.setPadding(dp(10), dp(4), dp(10), dp(4));
         return chip;
     }
@@ -1403,12 +1779,12 @@ public class MainActivity extends Activity implements
         b.setStateListAnimator(null);
         if (primary) {
             b.setTextColor(Color.WHITE);
-            b.setBackground(buttonBg(COLOR_ACCENT, COLOR_ACCENT_DARK, 14));
+            b.setBackground(buttonBg(accentColor(), accentDarkColor(), 14));
             b.setElevation(dp(3));
         } else {
-            b.setTextColor(COLOR_INK);
-            b.setBackground(buttonBg(Color.rgb(238, 242, 247),
-                    Color.rgb(219, 228, 240), 14));
+            b.setTextColor(inkColor());
+            b.setBackground(buttonBg(surfaceColor(),
+                    surfacePressedColor(), 14));
             b.setElevation(0);
         }
         b.setMinHeight(dp(48));
@@ -1427,12 +1803,12 @@ public class MainActivity extends Activity implements
         b.setId(id);
         b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
         b.setAllCaps(false);
-        b.setTextColor(COLOR_INK);
+        b.setTextColor(inkColor());
         b.setPadding(0, 0, 0, 0);
         b.setStateListAnimator(null);
         b.setElevation(0);
         b.setBackground(buttonBg(Color.TRANSPARENT,
-                Color.rgb(238, 242, 247), 12));
+                surfaceColor(), 12));
         b.setMinWidth(dp(48));
         b.setMinHeight(dp(48));
         if (id == ID_ZOOM_IN) b.setContentDescription("Zoom in");
@@ -1548,23 +1924,23 @@ public class MainActivity extends Activity implements
             if (followMe) {
                 recenterButton.setTextColor(Color.WHITE);
                 recenterButton.setBackground(
-                        buttonBg(COLOR_ACCENT, COLOR_ACCENT_DARK, 14));
+                        buttonBg(accentColor(), accentDarkColor(), 14));
             } else {
-                recenterButton.setTextColor(COLOR_ACCENT);
+                recenterButton.setTextColor(accentColor());
                 recenterButton.setBackground(buttonBg(
-                        Color.rgb(234, 241, 254), Color.rgb(214, 228, 252), 14));
+                        accentSoftColor(), accentSoftPressedColor(), 14));
             }
         }
         if (followChip != null) {
             if (followMe) {
                 followChip.setText("\u25CF Following");
-                followChip.setTextColor(COLOR_ACCENT_DARK);
-                followChip.setBackground(roundedBg(COLOR_CHIP_BG, 999, 0));
+                followChip.setTextColor(accentDarkColor());
+                followChip.setBackground(roundedBg(chipBgColor(), 999, 0));
             } else {
                 followChip.setText("\u25CB Free pan");
-                followChip.setTextColor(COLOR_MUTED);
+                followChip.setTextColor(mutedColor());
                 followChip.setBackground(
-                        roundedBg(Color.rgb(241, 245, 249), 999, 0));
+                        roundedBg(softButtonColor(), 999, 0));
             }
         }
         refreshLocationRate();
@@ -1993,7 +2369,7 @@ public class MainActivity extends Activity implements
     private void showHelpDialog() {
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("?", COLOR_CHIP_BG, COLOR_ACCENT,
+        card.addView(dialogHeader("?", chipBgColor(), accentColor(),
                 "Gestures & buttons", "Everything that is not obvious"));
         String[] lines = new String[]{
                 "Drag the map to pan, pinch or double-tap to zoom.",
@@ -2009,10 +2385,18 @@ public class MainActivity extends Activity implements
                         + "and the sun / Qibla dial markers. The small "
                         + "dot on the dial is green when accuracy "
                         + "is high.",
-                "In Spots, Export / Import backs up your saved spots.",
+                "Tools also has metric/imperial units, decimal "
+                        + "or DMS coordinates, a target bearing "
+                        + "lock (magenta triangle on the dial), "
+                        + "and a dark-red night theme.",
+                "In Spots, search by name or note, and sort by "
+                        + "distance, name or date. Export / Import "
+                        + "backs up your saved spots.",
                 "In Spots, Hide takes a pin off the map without "
-                        + "deleting it; Show brings it back.",
-                "Tap the coordinates at the top to copy them.",
+                        + "deleting it; Show brings it back. Edit "
+                        + "sets a pin colour and a note.",
+                "Tap the coordinates at the top to copy them "
+                        + "in the format chosen in Tools.",
                 "While guiding, tap the orange bar or \u2715 to stop; "
                         + "Screen on/off keeps the display awake.",
                 "Tap i for About and privacy."};
@@ -2020,7 +2404,7 @@ public class MainActivity extends Activity implements
             TextView line = new TextView(this);
             line.setText("\u2022  " + lines[i]);
             line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            line.setTextColor(COLOR_INK);
+            line.setTextColor(inkColor());
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2028,15 +2412,15 @@ public class MainActivity extends Activity implements
             card.addView(line, lineParams);
         }
         Button about = makeDialogButton("About & privacy",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                         showAboutDialog();
                     }
                 });
         Button close = makeDialogButton("Close",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -2052,8 +2436,8 @@ public class MainActivity extends Activity implements
     private void showAboutDialog() {
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.30"));
+        card.addView(dialogHeader("i", chipBgColor(), accentColor(),
+                "Compass Map", "Version 1.31"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2070,16 +2454,16 @@ public class MainActivity extends Activity implements
             TextView line = new TextView(this);
             line.setText(lines[i]);
             line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            line.setTextColor(COLOR_INK);
+            line.setTextColor(inkColor());
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
             lineParams.topMargin = dp(12);
             card.addView(line, lineParams);
         }
-        LinearLayout emailRow = makeActionRow("\u2709", COLOR_CHIP_BG,
-                COLOR_ACCENT, "ktlunhk@gmail.com",
-                "Tap to copy, or use Email below", COLOR_INK);
+        LinearLayout emailRow = makeActionRow("\u2709", chipBgColor(),
+                accentColor(), "ktlunhk@gmail.com",
+                "Tap to copy, or use Email below", inkColor());
         emailRow.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 copyToClipboard("Compass Map contact",
@@ -2089,14 +2473,14 @@ public class MainActivity extends Activity implements
         });
         card.addView(emailRow);
         Button email = makeDialogButton("Email",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         try {
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.30");
+                                    "Compass Map 1.31");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -2106,7 +2490,7 @@ public class MainActivity extends Activity implements
                     }
                 });
         Button close = makeDialogButton("Close",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -2155,6 +2539,7 @@ public class MainActivity extends Activity implements
         lastHeadingText = null;
         updateHeadingDisplay();
         refreshSunQiblaMarkers();
+        refreshTargetMarker();
         if (guideSpot >= 0) {
             lastGuideText = null;
             updateGuide();
@@ -2238,7 +2623,7 @@ public class MainActivity extends Activity implements
                     lastToolsFieldText = text;
                     toolsFieldText.setText(text);
                     toolsFieldText.setTextColor(fieldInterference()
-                            ? Color.rgb(194, 65, 12) : COLOR_MUTED);
+                            ? Color.rgb(194, 65, 12) : mutedColor());
                 }
             }
             if (toolsSunText != null) {
@@ -2252,6 +2637,30 @@ public class MainActivity extends Activity implements
                 String text = declinationText();
                 if (!text.equals(toolsDeclinationText.getText())) {
                     toolsDeclinationText.setText(text);
+                }
+            }
+            if (toolsTargetText != null) {
+                String text = hasTargetBearing
+                        ? "Locked at "
+                                + Math.round(displayBearing(
+                                        targetBearingTrue))
+                                + "\u00B0"
+                                + (magneticNorth ? "M" : "T")
+                                + " \u2022 magenta triangle on dial"
+                        : "Not locked \u2022 tap to lock a bearing";
+                if (!text.equals(toolsTargetText.getText())) {
+                    toolsTargetText.setText(text);
+                }
+                if (toolsTargetPill != null) {
+                    styleValuePill(toolsTargetPill,
+                            hasTargetBearing
+                                    ? Math.round(displayBearing(
+                                            targetBearingTrue))
+                                            + "\u00B0"
+                                            + (magneticNorth
+                                                    ? "M" : "T")
+                                    : "Off",
+                            hasTargetBearing);
                 }
             }
             if (toolsQiblaSubText != null) {
@@ -2276,7 +2685,7 @@ public class MainActivity extends Activity implements
                 calibStatusText.setText(text);
                 calibStatusText.setTextColor(
                         state >= 3 && !fieldInterference()
-                                ? Color.rgb(22, 101, 52)
+                                ? successFgColor()
                                 : Color.rgb(194, 65, 12));
             }
         }
@@ -2296,9 +2705,9 @@ public class MainActivity extends Activity implements
         row.setPadding(dp(13), dp(11), dp(13), dp(11));
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed},
-                roundedBg(Color.rgb(238, 244, 255), 16, COLOR_STROKE));
+                roundedBg(chipBgColor(), 16, strokeColor()));
         bg.addState(new int[]{},
-                roundedBg(Color.rgb(248, 250, 252), 16, COLOR_STROKE));
+                roundedBg(rowBgColor(), 16, strokeColor()));
         row.setBackground(bg);
         row.addView(makeIconCircle(glyph, iconBg, iconFg, 40));
         LinearLayout column = new LinearLayout(this);
@@ -2318,7 +2727,7 @@ public class MainActivity extends Activity implements
         titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
         titleView.setTypeface(
                 Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        titleView.setTextColor(COLOR_INK);
+        titleView.setTextColor(inkColor());
         titleView.setSingleLine(true);
         titleView.setEllipsize(TextUtils.TruncateAt.END);
         titleRow.addView(titleView, new LinearLayout.LayoutParams(
@@ -2328,7 +2737,7 @@ public class MainActivity extends Activity implements
         TextView subView = new TextView(this);
         subView.setText(subtitle);
         subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        subView.setTextColor(COLOR_MUTED);
+        subView.setTextColor(mutedColor());
         subView.setMaxLines(2);
         subView.setEllipsize(TextUtils.TruncateAt.END);
         column.addView(subView);
@@ -2362,11 +2771,31 @@ public class MainActivity extends Activity implements
         pill.setText(on ? "On" : "Off");
         if (on) {
             pill.setTextColor(Color.WHITE);
-            pill.setBackground(roundedBg(COLOR_ACCENT, 999, 0));
+            pill.setBackground(roundedBg(accentColor(), 999, 0));
         } else {
-            pill.setTextColor(COLOR_MUTED);
+            pill.setTextColor(mutedColor());
             pill.setBackground(roundedBg(
-                    Color.rgb(226, 232, 240), 999, 0));
+                    strokeColor(), 999, 0));
+        }
+    }
+
+    // Pill showing a value (Metric/Imperial, Decimal/DMS,
+    // target bearing) instead of On/Off (v1.31).
+    private TextView makeValuePill(String text, boolean on) {
+        TextView pill = makeTogglePill(on);
+        styleValuePill(pill, text, on);
+        return pill;
+    }
+
+    private void styleValuePill(TextView pill, String text,
+                                boolean on) {
+        pill.setText(text);
+        if (on) {
+            pill.setTextColor(Color.WHITE);
+            pill.setBackground(roundedBg(accentColor(), 999, 0));
+        } else {
+            pill.setTextColor(mutedColor());
+            pill.setBackground(roundedBg(strokeColor(), 999, 0));
         }
     }
 
@@ -2374,11 +2803,11 @@ public class MainActivity extends Activity implements
         if (selected) {
             button.setTextColor(Color.WHITE);
             button.setBackground(buttonBg(
-                    COLOR_ACCENT, COLOR_ACCENT_DARK, 11));
+                    accentColor(), accentDarkColor(), 11));
         } else {
-            button.setTextColor(COLOR_MUTED);
+            button.setTextColor(mutedColor());
             button.setBackground(buttonBg(Color.TRANSPARENT,
-                    Color.rgb(226, 232, 240), 11));
+                    strokeColor(), 11));
         }
     }
 
@@ -2387,15 +2816,15 @@ public class MainActivity extends Activity implements
         toolsDialog = dialog;
         lastToolsFieldText = null;
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u2726", COLOR_CHIP_BG, COLOR_ACCENT,
+        card.addView(dialogHeader("\u2726", chipBgColor(), accentColor(),
                 "Compass tools",
-                "North mode, accuracy, sun and Qibla"));
+                "North, accuracy, markers, units, night"));
 
         // True / magnetic segmented control.
         LinearLayout northRow = new LinearLayout(this);
         northRow.setOrientation(LinearLayout.HORIZONTAL);
         northRow.setBackground(roundedBg(
-                Color.rgb(238, 242, 247), 14, COLOR_STROKE));
+                surfaceColor(), 14, strokeColor()));
         northRow.setPadding(dp(4), dp(4), dp(4), dp(4));
         LinearLayout.LayoutParams northParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
@@ -2446,7 +2875,7 @@ public class MainActivity extends Activity implements
         toolsDeclinationText.setText(declinationText());
         toolsDeclinationText.setTextSize(
                 TypedValue.COMPLEX_UNIT_SP, 12.5f);
-        toolsDeclinationText.setTextColor(COLOR_MUTED);
+        toolsDeclinationText.setTextColor(mutedColor());
         LinearLayout.LayoutParams declParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2459,10 +2888,10 @@ public class MainActivity extends Activity implements
         TextView chevron = new TextView(this);
         chevron.setText("\u203A");
         chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        chevron.setTextColor(Color.rgb(148, 163, 184));
+        chevron.setTextColor(hintColor());
         TextView[] accuracyRefs = new TextView[2];
         LinearLayout accuracyRow = makeToolsRow("\u25C9",
-                COLOR_CHIP_BG, COLOR_ACCENT, "Compass accuracy",
+                chipBgColor(), accentColor(), "Compass accuracy",
                 "", chevron, accuracyRefs);
         toolsAccuracyText = accuracyRefs[1];
         accuracyRow.setOnClickListener(new View.OnClickListener() {
@@ -2474,15 +2903,15 @@ public class MainActivity extends Activity implements
 
         // Magnetic field strength (live).
         TextView[] fieldRefs = new TextView[2];
-        card.addView(makeToolsRow("\u00B5T", COLOR_CHIP_BG,
-                COLOR_ACCENT, "Magnetic field", "", null, fieldRefs));
+        card.addView(makeToolsRow("\u00B5T", chipBgColor(),
+                accentColor(), "Magnetic field", "", null, fieldRefs));
         toolsFieldText = fieldRefs[1];
 
         // Sun marker toggle; subtitle carries sunrise/sunset.
         final TextView sunPill = makeTogglePill(sunMarkerOn);
         TextView[] sunRefs = new TextView[2];
         LinearLayout sunRow = makeToolsRow("\u2600",
-                Color.rgb(254, 249, 195), Color.rgb(161, 98, 7),
+                sunBgColor(), sunFgColor(),
                 "Sun marker", "", sunPill, sunRefs);
         toolsSunText = sunRefs[1];
         sunRow.setOnClickListener(new View.OnClickListener() {
@@ -2502,7 +2931,7 @@ public class MainActivity extends Activity implements
         final TextView qiblaPill = makeTogglePill(qiblaMarkerOn);
         TextView[] qiblaRefs = new TextView[2];
         LinearLayout qiblaRow = makeToolsRow("\u25C6",
-                Color.rgb(220, 252, 231), Color.rgb(22, 101, 52),
+                successBgColor(), successFgColor(),
                 "Qibla marker", "", qiblaPill, qiblaRefs);
         toolsQiblaSubText = qiblaRefs[1];
         qiblaRow.setOnClickListener(new View.OnClickListener() {
@@ -2518,15 +2947,95 @@ public class MainActivity extends Activity implements
         });
         card.addView(qiblaRow);
 
+        // Units toggle (v1.31): metric default, imperial opt-in.
+        final TextView unitsPill = makeValuePill(
+                imperialUnits ? "Imperial" : "Metric", imperialUnits);
+        LinearLayout unitsRow = makeToolsRow("\u21C4", chipBgColor(),
+                accentColor(), "Units",
+                imperialUnits
+                        ? "Feet, miles and mph"
+                        : "Metres, kilometres and km/h",
+                unitsPill, null);
+        unitsRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                imperialUnits = !imperialUnits;
+                SharedPreferences prefs = getSharedPreferences(
+                        "compassmap_ui", Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("units_imperial",
+                        imperialUnits).apply();
+                styleValuePill(unitsPill,
+                        imperialUnits ? "Imperial" : "Metric",
+                        imperialUnits);
+                refreshLocationReadout();
+            }
+        });
+        card.addView(unitsRow);
+
+        // Coordinate format toggle (v1.31).
+        final TextView coordsPill = makeValuePill(
+                dmsCoords ? "DMS" : "Decimal", dmsCoords);
+        LinearLayout coordsRow = makeToolsRow("\u2316",
+                chipBgColor(), accentColor(), "Coordinates",
+                dmsCoords
+                        ? "Degrees, minutes, seconds"
+                        : "Decimal degrees \u2022 tap top row to copy",
+                coordsPill, null);
+        coordsRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dmsCoords = !dmsCoords;
+                SharedPreferences prefs = getSharedPreferences(
+                        "compassmap_ui", Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("coords_dms", dmsCoords)
+                        .apply();
+                styleValuePill(coordsPill,
+                        dmsCoords ? "DMS" : "Decimal", dmsCoords);
+                refreshLocationReadout();
+            }
+        });
+        card.addView(coordsRow);
+
+        // Target bearing lock (v1.31): magenta triangle on dial.
+        toolsTargetPill = makeValuePill("Off", false);
+        TextView[] targetRefs = new TextView[2];
+        LinearLayout targetRow = makeToolsRow("\u25B2",
+                nightTheme ? Color.rgb(58, 16, 66)
+                        : Color.rgb(250, 232, 255),
+                nightTheme ? Color.rgb(240, 171, 252)
+                        : Color.rgb(162, 28, 175),
+                "Target bearing", "", toolsTargetPill, targetRefs);
+        toolsTargetText = targetRefs[1];
+        targetRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showTargetDialog();
+            }
+        });
+        card.addView(targetRow);
+
+        // Night/red theme toggle (v1.31). The dialog rebuilds
+        // itself so its own colours follow the new palette.
+        final TextView nightPill = makeTogglePill(nightTheme);
+        LinearLayout nightRow = makeToolsRow("\u263E",
+                chipBgColor(), accentColor(), "Night theme",
+                "Dark red UI and dimmed map for night use",
+                nightPill, null);
+        nightRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                setNightTheme(!nightTheme);
+                dialog.dismiss();
+                showToolsDialog();
+            }
+        });
+        card.addView(nightRow);
+
         Button calibrate = makeDialogButton("Calibrate",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         showCalibrationDialog();
                     }
                 });
         Button close = makeDialogButton("Close",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -2537,6 +3046,143 @@ public class MainActivity extends Activity implements
         updateToolsLiveRows();
     }
 
+    // Target bearing lock (v1.31): lock the current heading,
+    // type a bearing (in the displayed \u00B0T/\u00B0M frame), or
+    // clear. Stored true-north; the dial marker converts frame
+    // like the guide marker.
+    private void showTargetDialog() {
+        final Dialog dialog = createDialog();
+        LinearLayout card = dialogCard();
+        String frame = magneticNorth ? "\u00B0M" : "\u00B0T";
+        card.addView(dialogHeader("\u25B2",
+                nightTheme ? Color.rgb(58, 16, 66)
+                        : Color.rgb(250, 232, 255),
+                nightTheme ? Color.rgb(240, 171, 252)
+                        : Color.rgb(162, 28, 175),
+                "Target bearing",
+                hasTargetBearing
+                        ? "Locked at "
+                                + Math.round(displayBearing(
+                                        targetBearingTrue)) + frame
+                        : "Magenta triangle on the compass dial"));
+
+        LinearLayout lockCurrent = makeActionRow("\u25CE",
+                chipBgColor(), accentColor(),
+                "Lock current heading",
+                hasHeading
+                        ? "Face the target, then tap: "
+                                + Math.round(displayBearing(heading))
+                                + frame
+                        : "Waiting for compass heading",
+                inkColor());
+        lockCurrent.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                if (!hasHeading) {
+                    toast("No compass heading yet.");
+                    return;
+                }
+                setTargetBearing(heading);
+                dialog.dismiss();
+                toast("Target locked at "
+                        + Math.round(displayBearing(
+                                targetBearingTrue))
+                        + (magneticNorth ? "\u00B0M" : "\u00B0T")
+                        + ".");
+            }
+        });
+        card.addView(lockCurrent);
+
+        TextView label = new TextView(this);
+        label.setText("OR TYPE A BEARING (" + frame + ")");
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setTextColor(mutedColor());
+        LinearLayout.LayoutParams labelParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        labelParams.topMargin = dp(16);
+        labelParams.bottomMargin = dp(6);
+        card.addView(label, labelParams);
+
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER
+                | InputType.TYPE_NUMBER_FLAG_DECIMAL);
+        input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
+        input.setTextColor(inkColor());
+        input.setHint("0-359");
+        input.setHintTextColor(hintColor());
+        input.setPadding(dp(14), dp(13), dp(14), dp(13));
+        input.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
+        if (hasTargetBearing) {
+            input.setText(String.valueOf(Math.round(
+                    displayBearing(targetBearingTrue))));
+            input.setSelectAllOnFocus(true);
+        }
+        card.addView(input, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        if (hasTargetBearing) {
+            LinearLayout clear = makeActionRow("\u2715",
+                    dangerBgColor(), dangerIconFgColor(),
+                    "Clear target", "Remove the magenta triangle",
+                    dangerFgColor());
+            clear.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    clearTargetBearing();
+                    dialog.dismiss();
+                    toast("Target cleared.");
+                }
+            });
+            card.addView(clear);
+        }
+
+        Button cancel = makeDialogButton("Cancel",
+                surfaceColor(), surfacePressedColor(), inkColor(),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        Button set = makeDialogButton("Set bearing",
+                accentColor(), accentDarkColor(), Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        String text = input.getText().toString()
+                                .trim();
+                        float entered;
+                        try {
+                            entered = Float.parseFloat(text);
+                        } catch (NumberFormatException e) {
+                            toast("Type a bearing from 0 to 359.");
+                            return;
+                        }
+                        if (entered < 0 || entered > 360) {
+                            toast("Type a bearing from 0 to 359.");
+                            return;
+                        }
+                        if (entered == 360) entered = 0;
+                        // Entered in the displayed frame; store
+                        // true-north.
+                        float trueBearing = magneticNorth
+                                ? entered + declination : entered;
+                        setTargetBearing(trueBearing);
+                        dialog.dismiss();
+                        toast("Target locked at "
+                                + Math.round(displayBearing(
+                                        targetBearingTrue))
+                                + (magneticNorth
+                                        ? "\u00B0M" : "\u00B0T")
+                                + ".");
+                    }
+                });
+        card.addView(dialogButtonRow(cancel, set));
+        showDialog(dialog, card, true);
+    }
+
     // Calibration guide (v1.28): figure-8 instructions with the
     // live accuracy / field readout, so the user can watch it
     // improve. Opened only by the user, never auto-popped.
@@ -2545,7 +3191,7 @@ public class MainActivity extends Activity implements
         calibDialog = dialog;
         lastCalibStatusText = null;
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u25C9", COLOR_CHIP_BG, COLOR_ACCENT,
+        card.addView(dialogHeader("\u25C9", chipBgColor(), accentColor(),
                 "Calibrate compass",
                 "Figure-8 motion, away from metal"));
 
@@ -2553,7 +3199,7 @@ public class MainActivity extends Activity implements
         infinity.setText("\u221E");
         infinity.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
         infinity.setTypeface(Typeface.DEFAULT_BOLD);
-        infinity.setTextColor(COLOR_ACCENT);
+        infinity.setTextColor(accentColor());
         infinity.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams infinityParams =
                 new LinearLayout.LayoutParams(
@@ -2575,7 +3221,7 @@ public class MainActivity extends Activity implements
             TextView line = new TextView(this);
             line.setText("\u2022  " + lines[i]);
             line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
-            line.setTextColor(COLOR_INK);
+            line.setTextColor(inkColor());
             LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
                     LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2589,7 +3235,7 @@ public class MainActivity extends Activity implements
         calibStatusText.setGravity(Gravity.CENTER);
         calibStatusText.setPadding(dp(12), dp(10), dp(12), dp(10));
         calibStatusText.setBackground(roundedBg(
-                Color.rgb(248, 250, 252), 14, COLOR_STROKE));
+                rowBgColor(), 14, strokeColor()));
         LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -2597,7 +3243,7 @@ public class MainActivity extends Activity implements
         card.addView(calibStatusText, statusParams);
 
         Button close = makeDialogButton("Done",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -2640,9 +3286,9 @@ public class MainActivity extends Activity implements
                     "Keep screen on while guiding: on. Tap to turn off.");
         } else {
             screenButton.setText("Screen off");
-            screenButton.setTextColor(COLOR_MUTED);
-            screenButton.setBackground(buttonBg(Color.WHITE,
-                    Color.rgb(255, 237, 213), 999));
+            screenButton.setTextColor(mutedColor());
+            screenButton.setBackground(buttonBg(surfaceColor(),
+                    guideSoftColor(), 999));
             screenButton.setContentDescription(
                     "Keep screen on while guiding: off. Tap to turn on.");
         }
@@ -2709,6 +3355,15 @@ public class MainActivity extends Activity implements
     // behind it in landscape (v1.21).
     private void showDialog(final Dialog dialog, final View content,
                             boolean keyboard) {
+        showDialog(dialog, content, keyboard
+                ? WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
+                        | WindowManager.LayoutParams
+                                .SOFT_INPUT_ADJUST_RESIZE
+                : 0);
+    }
+
+    private void showDialog(final Dialog dialog, final View content,
+                            int softInputMode) {
         // Landscape / small-screen safety: keep the drag handle and
         // the final button row outside a height-capped ScrollView
         // holding everything between them, so buttons stay reachable
@@ -2773,11 +3428,8 @@ public class MainActivity extends Activity implements
         }
         makeDialogDraggable(dialog, content);
         dialog.setContentView(content);
-        if (keyboard && dialog.getWindow() != null) {
-            dialog.getWindow().setSoftInputMode(
-                    WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE
-                            | WindowManager.LayoutParams
-                                    .SOFT_INPUT_ADJUST_RESIZE);
+        if (softInputMode != 0 && dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(softInputMode);
         }
         // Track for rotation re-layout; untrack on dismiss.
         openDialogs.add(dialog);
@@ -2979,11 +3631,12 @@ public class MainActivity extends Activity implements
     private LinearLayout dialogCard() {
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setBackground(roundedBg(Color.WHITE, 22, COLOR_STROKE));
+        card.setBackground(roundedBg(dialogBgColor(), 22,
+                strokeColor()));
         card.setPadding(dp(20), dp(14), dp(20), dp(20));
         // Drag handle pill at the top: this window can be dragged.
         View handle = new View(this);
-        handle.setBackground(roundedBg(Color.rgb(203, 213, 225), 999, 0));
+        handle.setBackground(roundedBg(inputStrokeColor(), 999, 0));
         LinearLayout.LayoutParams handleParams =
                 new LinearLayout.LayoutParams(dp(44), dp(5));
         handleParams.gravity = Gravity.CENTER_HORIZONTAL;
@@ -2997,7 +3650,7 @@ public class MainActivity extends Activity implements
         title.setText(text);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
         title.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
-        title.setTextColor(COLOR_INK);
+        title.setTextColor(inkColor());
         return title;
     }
 
@@ -3005,7 +3658,7 @@ public class MainActivity extends Activity implements
         TextView sub = new TextView(this);
         sub.setText(text);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-        sub.setTextColor(COLOR_MUTED);
+        sub.setTextColor(mutedColor());
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3093,9 +3746,9 @@ public class MainActivity extends Activity implements
         row.setPadding(dp(13), dp(11), dp(13), dp(11));
         StateListDrawable bg = new StateListDrawable();
         bg.addState(new int[]{android.R.attr.state_pressed},
-                roundedBg(Color.rgb(238, 244, 255), 16, COLOR_STROKE));
+                roundedBg(chipBgColor(), 16, strokeColor()));
         bg.addState(new int[]{},
-                roundedBg(Color.rgb(248, 250, 252), 16, COLOR_STROKE));
+                roundedBg(rowBgColor(), 16, strokeColor()));
         row.setBackground(bg);
         row.addView(makeIconCircle(glyph, iconBg, iconFg, 40));
         LinearLayout column = new LinearLayout(this);
@@ -3116,7 +3769,7 @@ public class MainActivity extends Activity implements
             TextView subView = new TextView(this);
             subView.setText(subtitle);
             subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            subView.setTextColor(COLOR_MUTED);
+            subView.setTextColor(mutedColor());
             subView.setSingleLine(true);
             subView.setEllipsize(TextUtils.TruncateAt.END);
             column.addView(subView);
@@ -3125,7 +3778,7 @@ public class MainActivity extends Activity implements
         TextView chevron = new TextView(this);
         chevron.setText("\u203A");
         chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
-        chevron.setTextColor(Color.rgb(148, 163, 184));
+        chevron.setTextColor(hintColor());
         row.addView(chevron);
         LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -3142,15 +3795,15 @@ public class MainActivity extends Activity implements
                                 String defaultName) {
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u2691", Color.rgb(254, 226, 226),
-                Color.rgb(211, 47, 47), "Save spot",
-                String.format(Locale.US, "%.6f, %.6f", lat, lon)));
+        card.addView(dialogHeader("\u2691", dangerBgColor(),
+                dangerIconFgColor(), "Save spot",
+                formatCoordinates(lat, lon)));
 
         TextView label = new TextView(this);
         label.setText("NAME");
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setTextColor(COLOR_MUTED);
+        label.setTextColor(mutedColor());
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3165,25 +3818,25 @@ public class MainActivity extends Activity implements
         input.setSelectAllOnFocus(true);
         input.setSingleLine(true);
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        input.setTextColor(COLOR_INK);
+        input.setTextColor(inkColor());
         input.setHint("Spot name");
-        input.setHintTextColor(Color.rgb(148, 163, 184));
+        input.setHintTextColor(hintColor());
         input.setPadding(dp(14), dp(13), dp(14), dp(13));
-        input.setBackground(roundedBg(Color.rgb(248, 250, 252), 14,
-                Color.rgb(203, 213, 225)));
+        input.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
         card.addView(input, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button save = makeDialogButton("\u2605  Save spot",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         String name = input.getText().toString().trim();
@@ -3258,21 +3911,21 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("\u26A0",
-                Color.rgb(254, 243, 199), Color.rgb(146, 64, 14),
+                warnBgColor(), warnFgColor(),
                 "Similar spot nearby",
                 "\u201C" + duplicate.name + "\u201D is already saved "
                         + formatDistance(distanceMetres(lat, lon,
                                 duplicate.lat, duplicate.lon))
                         + ". Save another one here?"));
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button saveAnyway = makeDialogButton("Save anyway",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -3296,8 +3949,7 @@ public class MainActivity extends Activity implements
         titleColumn.addView(dialogTitle("Saved spots"));
         titleColumn.addView(dialogSubtitle(spots.isEmpty()
                 ? "Places you save will appear here."
-                : (hasLocation ? "Nearest first. " : "")
-                        + "Tap a spot for options; Hide takes its pin "
+                : "Tap a spot for options; Hide takes its pin "
                         + "off the map."));
         header.addView(titleColumn, new LinearLayout.LayoutParams(
                 0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
@@ -3305,11 +3957,117 @@ public class MainActivity extends Activity implements
         header.addView(countPill);
         card.addView(header);
 
+        final Button[] hideAllButtonRef = new Button[1];
         final LinearLayout spotsList = new LinearLayout(this);
         spotsList.setOrientation(LinearLayout.VERTICAL);
         spotsList.setPadding(0, dp(4), 0, dp(2));
+
+        // Search field (v1.31): filters by name/note as you
+        // type. Created here so Hide all / row toggles can
+        // rebuild the list with the current query; only added
+        // to the card when there are spots to search.
+        final EditText searchInput = new EditText(this);
+        searchInput.setSingleLine(true);
+        searchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        searchInput.setTextColor(inkColor());
+        searchInput.setHint("Search spots");
+        searchInput.setHintTextColor(hintColor());
+        searchInput.setPadding(dp(14), dp(11), dp(14), dp(11));
+        searchInput.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
+        searchInput.setContentDescription("Search saved spots");
+        final Button clearSearch = new Button(this);
+        clearSearch.setText("\u2715");
+        clearSearch.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        clearSearch.setAllCaps(false);
+        clearSearch.setTypeface(Typeface.DEFAULT_BOLD);
+        clearSearch.setTextColor(mutedColor());
+        clearSearch.setPadding(0, 0, 0, 0);
+        clearSearch.setStateListAnimator(null);
+        clearSearch.setElevation(0);
+        clearSearch.setMinWidth(dp(48));
+        clearSearch.setMinHeight(dp(48));
+        clearSearch.setBackground(buttonBg(softButtonColor(),
+                strokeColor(), 999));
+        clearSearch.setContentDescription("Clear search");
+        clearSearch.setVisibility(View.GONE);
+        clearSearch.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                searchInput.setText("");
+            }
+        });
+        searchInput.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence text,
+                                          int start, int count,
+                                          int after) {
+            }
+            public void onTextChanged(CharSequence text, int start,
+                                      int before, int count) {
+            }
+            public void afterTextChanged(Editable text) {
+                clearSearch.setVisibility(text.length() > 0
+                        ? View.VISIBLE : View.GONE);
+                fillSpotsList(dialog, spotsList, hideAllButtonRef[0],
+                        text.toString());
+            }
+        });
+
+        // Sort segmented control (v1.31): Distance / Name / Date.
+        final Button[] sortButtons = new Button[3];
+        String[] sortLabels = new String[]{
+                "Distance", "Name", "Date"};
+        LinearLayout sortRow = new LinearLayout(this);
+        sortRow.setOrientation(LinearLayout.HORIZONTAL);
+        sortRow.setBackground(roundedBg(surfaceColor(), 14,
+                strokeColor()));
+        sortRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams sortRowParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        dp(48));
+        sortRowParams.topMargin = dp(10);
+        sortRow.setLayoutParams(sortRowParams);
+        for (int i = 0; i < 3; i++) {
+            final int mode = i;
+            Button b = new Button(this);
+            b.setText(sortLabels[i]);
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            b.setAllCaps(false);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setPadding(dp(4), 0, dp(4), 0);
+            b.setStateListAnimator(null);
+            b.setElevation(0);
+            b.setMinHeight(dp(40));
+            b.setContentDescription("Sort spots by "
+                    + sortLabels[i].toLowerCase(Locale.US));
+            LinearLayout.LayoutParams bp =
+                    new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            1f);
+            if (i > 0) bp.leftMargin = dp(4);
+            sortRow.addView(b, bp);
+            sortButtons[i] = b;
+            b.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    spotSortMode = mode;
+                    SharedPreferences prefs = getSharedPreferences(
+                            "compassmap_ui", Context.MODE_PRIVATE);
+                    prefs.edit().putInt("spot_sort", mode).apply();
+                    for (int j = 0; j < 3; j++) {
+                        styleNorthButton(sortButtons[j],
+                                j == spotSortMode);
+                    }
+                    fillSpotsList(dialog, spotsList,
+                            hideAllButtonRef[0],
+                            searchInput.getText().toString());
+                }
+            });
+        }
+        for (int i = 0; i < 3; i++) {
+            styleNorthButton(sortButtons[i], i == spotSortMode);
+        }
         final Button hideAllButton = makeDialogButton("Hide all",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 null);
         hideAllButton.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
@@ -3323,15 +4081,17 @@ public class MainActivity extends Activity implements
                 }
                 SpotStore.save(MainActivity.this, spots);
                 refreshMapSpots();
-                fillSpotsList(dialog, spotsList, hideAllButton);
+                fillSpotsList(dialog, spotsList, hideAllButton,
+                        searchInput.getText().toString());
             }
         });
+        hideAllButtonRef[0] = hideAllButton;
         if (spots.isEmpty()) {
             hideAllButton.setEnabled(false);
             hideAllButton.setAlpha(0.45f);
         }
         Button exportButton = makeDialogButton("Export",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         if (spots.isEmpty()) {
@@ -3343,7 +4103,7 @@ public class MainActivity extends Activity implements
                     }
                 });
         Button importButton = makeDialogButton("Import",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -3380,8 +4140,8 @@ public class MainActivity extends Activity implements
                     LinearLayout.LayoutParams.WRAP_CONTENT);
             emptyParams.topMargin = dp(22);
             emptyParams.bottomMargin = dp(6);
-            empty.addView(makeIconCircle("\u2691", Color.rgb(254, 226, 226),
-                    Color.rgb(211, 47, 47), 56));
+            empty.addView(makeIconCircle("\u2691", dangerBgColor(),
+                    dangerIconFgColor(), 56));
             TextView emptyTitle = dialogTitle("No saved spots yet");
             LinearLayout.LayoutParams emptyTitleParams =
                     new LinearLayout.LayoutParams(
@@ -3393,7 +4153,7 @@ public class MainActivity extends Activity implements
             emptySub.setText("Tap Save to keep your current location,\n"
                     + "or long-press anywhere on the map.");
             emptySub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            emptySub.setTextColor(COLOR_MUTED);
+            emptySub.setTextColor(mutedColor());
             emptySub.setGravity(Gravity.CENTER);
             LinearLayout.LayoutParams emptySubParams =
                     new LinearLayout.LayoutParams(
@@ -3404,14 +4164,14 @@ public class MainActivity extends Activity implements
             card.addView(empty, emptyParams);
 
             Button close = makeDialogButton("Close",
-                    Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                    COLOR_INK, new View.OnClickListener() {
+                    surfaceColor(), surfacePressedColor(),
+                    inkColor(), new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
                         }
                     });
             Button saveHere = makeDialogButton("\u2605  Save current location",
-                    COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                    accentColor(), accentDarkColor(), Color.WHITE,
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
@@ -3430,7 +4190,26 @@ public class MainActivity extends Activity implements
                     });
             card.addView(dialogButtonRow(close, saveHere));
         } else {
-            fillSpotsList(dialog, spotsList, hideAllButton);
+            LinearLayout searchRow = new LinearLayout(this);
+            searchRow.setOrientation(LinearLayout.HORIZONTAL);
+            searchRow.setGravity(Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams searchRowParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            searchRowParams.topMargin = dp(14);
+            searchRow.setLayoutParams(searchRowParams);
+            searchRow.addView(searchInput,
+                    new LinearLayout.LayoutParams(0,
+                            LinearLayout.LayoutParams.WRAP_CONTENT,
+                            1f));
+            LinearLayout.LayoutParams clearParams =
+                    new LinearLayout.LayoutParams(dp(48), dp(48));
+            clearParams.leftMargin = dp(8);
+            searchRow.addView(clearSearch, clearParams);
+            card.addView(searchRow);
+            card.addView(sortRow);
+            fillSpotsList(dialog, spotsList, hideAllButton, "");
             ScrollView scroll = new ScrollView(this);
             keepOwnTouches(scroll);
             scroll.setVerticalScrollBarEnabled(false);
@@ -3438,14 +4217,14 @@ public class MainActivity extends Activity implements
             scroll.addView(spotsList);
             LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT,
-                    spots.size() > 4 ? dp(400)
+                    spots.size() > 4 ? dp(340)
                             : LinearLayout.LayoutParams.WRAP_CONTENT);
             scrollParams.topMargin = dp(8);
             card.addView(scroll, scrollParams);
 
             Button close = makeDialogButton("Close",
-                    Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                    COLOR_INK, new View.OnClickListener() {
+                    surfaceColor(), surfacePressedColor(),
+                    inkColor(), new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
                         }
@@ -3455,7 +4234,12 @@ public class MainActivity extends Activity implements
             closeParams.topMargin = dp(16);
             card.addView(close, closeParams);
         }
-        showDialog(dialog, card);
+        // ADJUST_RESIZE only: keyboard opens when the search
+        // field is tapped, and the footer stays reachable in
+        // landscape (v1.21 handling, v1.31 search field).
+        showDialog(dialog, card, spots.isEmpty() ? 0
+                : WindowManager.LayoutParams
+                        .SOFT_INPUT_ADJUST_RESIZE);
     }
 
     // (Re)build the saved-spots rows (v1.30 hide/show). Rebuilding
@@ -3463,7 +4247,8 @@ public class MainActivity extends Activity implements
     // so the scroll position holds.
     private void fillSpotsList(final Dialog dialog,
                                final LinearLayout list,
-                               final Button hideAllButton) {
+                               final Button hideAllButton,
+                               final String query) {
         list.removeAllViews();
         boolean anyVisible = false;
         for (int i = 0; i < spots.size(); i++) {
@@ -3474,20 +4259,35 @@ public class MainActivity extends Activity implements
                 ? "Hide all spot pins" : "Show all spot pins");
         hideAllButton.setEnabled(!spots.isEmpty());
         hideAllButton.setAlpha(spots.isEmpty() ? 0.45f : 1f);
-        int[] order = spotOrderByDistance();
+        String q = query == null ? ""
+                : query.trim().toLowerCase(Locale.US);
+        int[] order = sortedSpotOrder();
+        int shown = 0;
         for (int i = 0; i < order.length; i++) {
             final int index = order[i];
             final Spot spot = spots.get(index);
-            String subtitle = String.format(Locale.US, "%.5f, %.5f",
-                    spot.lat, spot.lon);
+            if (q.length() > 0
+                    && spot.name.toLowerCase(Locale.US).indexOf(q) < 0
+                    && (spot.note == null
+                            || spot.note.toLowerCase(Locale.US)
+                                    .indexOf(q) < 0)) {
+                continue;
+            }
+            shown++;
+            String subtitle = formatCoordinates(spot.lat, spot.lon);
             if (spot.hidden) subtitle += "  \u2022  hidden";
+            if (spot.note != null && spot.note.length() > 0) {
+                subtitle += "  \u2022  "
+                        + spot.note.replace('\n', ' ');
+            }
             LinearLayout row = makeActionRow("\u2691",
-                    spot.hidden ? Color.rgb(226, 232, 240)
-                            : Color.rgb(254, 226, 226),
-                    spot.hidden ? Color.rgb(100, 116, 139)
-                            : Color.rgb(211, 47, 47),
+                    spot.hidden ? strokeColor()
+                            : pinTintColor(spot.color),
+                    spot.hidden ? mutedColor()
+                            : Spot.PIN_COLORS[
+                                    Spot.clampColor(spot.color)],
                     spot.name, subtitle,
-                    spot.hidden ? COLOR_MUTED : COLOR_INK);
+                    spot.hidden ? mutedColor() : inkColor());
             if (hasLocation) {
                 // Distance pill before the Hide/Show pill.
                 TextView dist = makeChip(formatDistanceShort(
@@ -3505,12 +4305,12 @@ public class MainActivity extends Activity implements
             toggle.setAllCaps(false);
             toggle.setTypeface(Typeface.create("sans-serif-medium",
                     Typeface.NORMAL));
-            toggle.setTextColor(spot.hidden ? COLOR_ACCENT_DARK
-                    : COLOR_INK);
+            toggle.setTextColor(spot.hidden ? accentDarkColor()
+                    : inkColor());
             toggle.setBackground(buttonBg(
-                    spot.hidden ? COLOR_CHIP_BG
-                            : Color.rgb(238, 242, 247),
-                    Color.rgb(219, 228, 240), 999));
+                    spot.hidden ? chipBgColor()
+                            : surfaceColor(),
+                    surfacePressedColor(), 999));
             toggle.setPadding(dp(11), dp(5), dp(11), dp(5));
             toggle.setMinWidth(0);
             toggle.setMinHeight(dp(34));
@@ -3523,7 +4323,7 @@ public class MainActivity extends Activity implements
                     spot.hidden = !spot.hidden;
                     SpotStore.save(MainActivity.this, spots);
                     refreshMapSpots();
-                    fillSpotsList(dialog, list, hideAllButton);
+                    fillSpotsList(dialog, list, hideAllButton, query);
                 }
             });
             LinearLayout.LayoutParams toggleParams =
@@ -3540,6 +4340,19 @@ public class MainActivity extends Activity implements
             });
             list.addView(row);
         }
+        if (shown == 0 && !spots.isEmpty()) {
+            TextView none = new TextView(this);
+            none.setText("No spots match \u201C" + query.trim()
+                    + "\u201D.\nClear the search to see all "
+                    + spots.size() + " spot(s).");
+            none.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
+            none.setTextColor(mutedColor());
+            none.setGravity(Gravity.CENTER);
+            none.setPadding(dp(16), dp(22), dp(16), dp(22));
+            list.addView(none, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT));
+        }
     }
 
     private void showSpotOptions(final int index) {
@@ -3547,19 +4360,40 @@ public class MainActivity extends Activity implements
         final Spot s = spots.get(index);
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        String subtitle = String.format(Locale.US, "%.6f, %.6f", s.lat, s.lon);
+        String subtitle = formatCoordinates(s.lat, s.lon);
         if (hasLocation) {
             subtitle += "  \u2022  " + formatDistance(
                     distanceMetres(curLat, curLon, s.lat, s.lon));
         }
         if (s.hidden) subtitle += "  \u2022  hidden";
-        card.addView(dialogHeader("\u2691", Color.rgb(254, 226, 226),
-                Color.rgb(211, 47, 47), s.name, subtitle));
+        card.addView(dialogHeader("\u2691",
+                s.hidden ? strokeColor() : pinTintColor(s.color),
+                s.hidden ? mutedColor()
+                        : Spot.PIN_COLORS[Spot.clampColor(s.color)],
+                s.name, subtitle));
+
+        if (s.note != null && s.note.length() > 0) {
+            TextView noteView = new TextView(this);
+            noteView.setText(s.note);
+            noteView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            noteView.setTextColor(inkColor());
+            noteView.setMaxLines(4);
+            noteView.setEllipsize(TextUtils.TruncateAt.END);
+            noteView.setPadding(dp(14), dp(11), dp(14), dp(11));
+            noteView.setBackground(roundedBg(rowBgColor(), 14,
+                    strokeColor()));
+            LinearLayout.LayoutParams noteParams =
+                    new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT);
+            noteParams.topMargin = dp(14);
+            card.addView(noteView, noteParams);
+        }
 
         LinearLayout guide = makeActionRow("\u27A4",
-                Color.rgb(255, 237, 213), Color.rgb(234, 88, 12),
+                guideSoftColor(), Color.rgb(234, 88, 12),
                 "Guide me there", "Arrow, distance and turn directions",
-                COLOR_INK);
+                inkColor());
         guide.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
@@ -3568,9 +4402,9 @@ public class MainActivity extends Activity implements
         });
         card.addView(guide);
 
-        LinearLayout show = makeActionRow("\u25CE", COLOR_CHIP_BG,
-                COLOR_ACCENT, "Show on map", "Centre the map on this spot",
-                COLOR_INK);
+        LinearLayout show = makeActionRow("\u25CE", chipBgColor(),
+                accentColor(), "Show on map", "Centre the map on this spot",
+                inkColor());
         show.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
@@ -3579,20 +4413,33 @@ public class MainActivity extends Activity implements
         });
         card.addView(show);
 
-        LinearLayout share = makeActionRow("\u2197", COLOR_CHIP_BG,
-                COLOR_ACCENT, "Share", "Send coordinates and a maps link",
-                COLOR_INK);
+        LinearLayout share = makeActionRow("\u2197", chipBgColor(),
+                accentColor(), "Share", "Send coordinates and a maps link",
+                inkColor());
         share.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
-                shareLocation(s.name, s.lat, s.lon, false);
+                shareLocation(s.name, s.lat, s.lon, false, s.note);
             }
         });
         card.addView(share);
 
-        LinearLayout edit = makeActionRow("\u270E", COLOR_CHIP_BG,
-                COLOR_ACCENT, "Edit", "Rename, or move to current location",
-                COLOR_INK);
+        LinearLayout openMaps = makeActionRow("\u2316",
+                chipBgColor(), accentColor(), "Open in maps app",
+                "Turn-by-turn in Google Maps or similar",
+                inkColor());
+        openMaps.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                dialog.dismiss();
+                openSpotInMapsApp(s);
+            }
+        });
+        card.addView(openMaps);
+
+        LinearLayout edit = makeActionRow("\u270E", chipBgColor(),
+                accentColor(), "Edit",
+                "Rename, colour, note, or move it",
+                inkColor());
         edit.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
@@ -3602,9 +4449,9 @@ public class MainActivity extends Activity implements
         card.addView(edit);
 
         LinearLayout delete = makeActionRow("\u2715",
-                Color.rgb(254, 226, 226), Color.rgb(211, 47, 47),
+                dangerBgColor(), dangerIconFgColor(),
                 "Delete", "Remove this saved spot",
-                Color.rgb(185, 28, 28));
+                dangerFgColor());
         delete.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 dialog.dismiss();
@@ -3614,7 +4461,7 @@ public class MainActivity extends Activity implements
         card.addView(delete);
 
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -3629,21 +4476,40 @@ public class MainActivity extends Activity implements
     }
 
 
-    // Spot indices sorted nearest-first when we know where we are,
-    // otherwise in saved order. Simple bubble sort: spot counts are small.
-    private int[] spotOrderByDistance() {
+    // Spot indices in display order (v1.31): Distance (nearest
+    // first; date order until a location is known), Name, or
+    // Date (newest first). Display only: the stored list is
+    // never reordered, and row actions use the real index.
+    // Simple bubble sort: spot counts are small.
+    private int[] sortedSpotOrder() {
         int n = spots.size();
         int[] order = new int[n];
         for (int i = 0; i < n; i++) order[i] = i;
-        if (!hasLocation || n < 2) return order;
-        double[] dist = new double[n];
-        for (int i = 0; i < n; i++) {
-            Spot spot = spots.get(i);
-            dist[i] = distanceMetres(curLat, curLon, spot.lat, spot.lon);
+        if (n < 2) return order;
+        int mode = spotSortMode;
+        if (mode == 0 && !hasLocation) mode = 2;
+        double[] dist = null;
+        if (mode == 0) {
+            dist = new double[n];
+            for (int i = 0; i < n; i++) {
+                Spot spot = spots.get(i);
+                dist[i] = distanceMetres(curLat, curLon,
+                        spot.lat, spot.lon);
+            }
         }
         for (int i = 0; i < n - 1; i++) {
             for (int j = 0; j < n - 1 - i; j++) {
-                if (dist[order[j]] > dist[order[j + 1]]) {
+                Spot a = spots.get(order[j]);
+                Spot b = spots.get(order[j + 1]);
+                boolean swap;
+                if (mode == 0) {
+                    swap = dist[order[j]] > dist[order[j + 1]];
+                } else if (mode == 1) {
+                    swap = a.name.compareToIgnoreCase(b.name) > 0;
+                } else {
+                    swap = a.time < b.time;
+                }
+                if (swap) {
                     int tmp = order[j];
                     order[j] = order[j + 1];
                     order[j + 1] = tmp;
@@ -3653,20 +4519,56 @@ public class MainActivity extends Activity implements
         return order;
     }
 
+    // Hand the spot to a maps app (v1.31) for turn-by-turn.
+    private void openSpotInMapsApp(Spot s) {
+        try {
+            String uri = String.format(Locale.US,
+                    "geo:%.6f,%.6f?q=%.6f,%.6f(%s)",
+                    s.lat, s.lon, s.lat, s.lon, Uri.encode(s.name));
+            Intent intent = new Intent(Intent.ACTION_VIEW,
+                    Uri.parse(uri));
+            startActivity(Intent.createChooser(intent,
+                    "Open in maps app"));
+        } catch (android.content.ActivityNotFoundException e) {
+            toast("No maps app found.");
+        } catch (Exception e) {
+            toast("No maps app found.");
+        }
+    }
+
+    // Palette dots in the edit dialog (v1.31): filled colour
+    // circle, white check + ink ring on the selected colour.
+    private void styleColorDots(TextView[] dots, int selected) {
+        for (int i = 0; i < dots.length; i++) {
+            GradientDrawable circle = new GradientDrawable();
+            circle.setShape(GradientDrawable.OVAL);
+            circle.setColor(Spot.PIN_COLORS[i]);
+            if (i == selected) {
+                circle.setStroke(dp(3), inkColor());
+                dots[i].setText("\u2713");
+            } else {
+                circle.setStroke(dp(1), strokeColor());
+                dots[i].setText("");
+            }
+            dots[i].setBackground(circle);
+        }
+    }
+
     private void promptEditSpot(final int index) {
         if (index < 0 || index >= spots.size()) return;
         final Spot spot = spots.get(index);
         final double[] editedLatLon = new double[]{spot.lat, spot.lon};
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u270E", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Edit spot", "Rename it, or move it to where you are now"));
+        card.addView(dialogHeader("\u270E", chipBgColor(), accentColor(),
+                "Edit spot",
+                "Rename, colour, note, or move it"));
 
         TextView label = new TextView(this);
         label.setText("NAME");
         label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
         label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setTextColor(COLOR_MUTED);
+        label.setTextColor(mutedColor());
         LinearLayout.LayoutParams labelParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3681,22 +4583,97 @@ public class MainActivity extends Activity implements
         input.setSelectAllOnFocus(true);
         input.setSingleLine(true);
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16);
-        input.setTextColor(COLOR_INK);
+        input.setTextColor(inkColor());
         input.setHint("Spot name");
-        input.setHintTextColor(Color.rgb(148, 163, 184));
+        input.setHintTextColor(hintColor());
         input.setPadding(dp(14), dp(13), dp(14), dp(13));
-        input.setBackground(roundedBg(Color.rgb(248, 250, 252), 14,
-                Color.rgb(203, 213, 225)));
+        input.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
         card.addView(input, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
 
+        // Pin colour palette (v1.31): six dots, ring on selected.
+        TextView colorLabel = new TextView(this);
+        colorLabel.setText("PIN COLOUR");
+        colorLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        colorLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        colorLabel.setTextColor(mutedColor());
+        LinearLayout.LayoutParams colorLabelParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        colorLabelParams.topMargin = dp(16);
+        colorLabelParams.bottomMargin = dp(6);
+        card.addView(colorLabel, colorLabelParams);
+        final int[] selectedColor = new int[]{
+                Spot.clampColor(spot.color)};
+        final TextView[] colorDots =
+                new TextView[Spot.PIN_COLORS.length];
+        LinearLayout colorRow = new LinearLayout(this);
+        colorRow.setOrientation(LinearLayout.HORIZONTAL);
+        for (int i = 0; i < Spot.PIN_COLORS.length; i++) {
+            final int colorIndex = i;
+            TextView dot = new TextView(this);
+            dot.setGravity(Gravity.CENTER);
+            dot.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            dot.setTypeface(Typeface.DEFAULT_BOLD);
+            dot.setTextColor(Color.WHITE);
+            dot.setContentDescription(Spot.PIN_COLOR_NAMES[i]
+                    + " pin");
+            dot.setFocusable(true);
+            LinearLayout.LayoutParams dotParams =
+                    new LinearLayout.LayoutParams(dp(42), dp(42));
+            if (i > 0) dotParams.leftMargin = dp(8);
+            colorRow.addView(dot, dotParams);
+            colorDots[i] = dot;
+            dot.setOnClickListener(new View.OnClickListener() {
+                public void onClick(View v) {
+                    selectedColor[0] = colorIndex;
+                    styleColorDots(colorDots, selectedColor[0]);
+                }
+            });
+        }
+        styleColorDots(colorDots, selectedColor[0]);
+        card.addView(colorRow);
+
+        TextView noteLabel = new TextView(this);
+        noteLabel.setText("NOTE");
+        noteLabel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        noteLabel.setTypeface(Typeface.DEFAULT_BOLD);
+        noteLabel.setTextColor(mutedColor());
+        LinearLayout.LayoutParams noteLabelParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        noteLabelParams.topMargin = dp(16);
+        noteLabelParams.bottomMargin = dp(6);
+        card.addView(noteLabel, noteLabelParams);
+        final EditText noteInput = new EditText(this);
+        noteInput.setFilters(new InputFilter[]{
+                new InputFilter.LengthFilter(200)});
+        noteInput.setText(spot.note == null ? "" : spot.note);
+        noteInput.setSingleLine(false);
+        noteInput.setMinLines(2);
+        noteInput.setMaxLines(4);
+        noteInput.setGravity(Gravity.TOP);
+        noteInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        noteInput.setTextColor(inkColor());
+        noteInput.setHint("Optional note (gate code, parking level...)");
+        noteInput.setHintTextColor(hintColor());
+        noteInput.setPadding(dp(14), dp(12), dp(14), dp(12));
+        noteInput.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
+        card.addView(noteInput, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+
         final TextView coordsText = new TextView(this);
-        coordsText.setText(String.format(Locale.US, "%.6f, %.6f",
+        coordsText.setText(formatCoordinates(
                 editedLatLon[0], editedLatLon[1]));
         coordsText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
         coordsText.setTypeface(Typeface.MONOSPACE);
-        coordsText.setTextColor(COLOR_MUTED);
+        coordsText.setTextColor(mutedColor());
         LinearLayout.LayoutParams coordsParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -3706,14 +4683,14 @@ public class MainActivity extends Activity implements
         if (hasLocation) {
             Button moveHere = makeDialogButton(
                     "\u25CE  Update to current location",
-                    Color.rgb(234, 241, 254), Color.rgb(214, 228, 252),
-                    COLOR_ACCENT, new View.OnClickListener() {
+                    accentSoftColor(), accentSoftPressedColor(),
+                    accentColor(), new View.OnClickListener() {
                         public void onClick(View v) {
                             editedLatLon[0] = curLat;
                             editedLatLon[1] = curLon;
-                            coordsText.setText(String.format(Locale.US,
-                                    "%.6f, %.6f  (current location)",
-                                    curLat, curLon));
+                            coordsText.setText(formatCoordinates(
+                                    curLat, curLon)
+                                    + "  (current location)");
                         }
                     });
             LinearLayout.LayoutParams moveParams =
@@ -3724,20 +4701,23 @@ public class MainActivity extends Activity implements
         }
 
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button save = makeDialogButton("Save changes",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         String name = input.getText().toString().trim();
                         if (name.length() > 0) spot.name = name;
                         spot.lat = editedLatLon[0];
                         spot.lon = editedLatLon[1];
+                        spot.color = selectedColor[0];
+                        spot.note = noteInput.getText().toString()
+                                .trim();
                         SpotStore.save(MainActivity.this, spots);
                         selectedSpot = index;
                         refreshMapSpots();
@@ -3772,20 +4752,20 @@ public class MainActivity extends Activity implements
         final Spot s = spots.get(index);
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u2715", Color.rgb(254, 226, 226),
-                Color.rgb(211, 47, 47), "Delete spot?",
-                s.name + "\n" + String.format(Locale.US, "%.6f, %.6f",
-                        s.lat, s.lon)));
+        card.addView(dialogHeader("\u2715", dangerBgColor(),
+                dangerIconFgColor(), "Delete spot?",
+                s.name + "\n" + formatCoordinates(s.lat, s.lon)));
 
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button delete = makeDialogButton("Delete",
-                Color.rgb(211, 47, 47), Color.rgb(153, 27, 27), Color.WHITE,
+                Color.rgb(211, 47, 47), Color.rgb(153, 27, 27),
+                Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         deletedSpot = s;
@@ -4011,6 +4991,11 @@ public class MainActivity extends Activity implements
 
     private void shareLocation(String name, double lat, double lon,
                                boolean isCurrent) {
+        shareLocation(name, lat, lon, isCurrent, null);
+    }
+
+    private void shareLocation(String name, double lat, double lon,
+                               boolean isCurrent, String note) {
         String coords = String.format(Locale.US, "%.6f, %.6f", lat, lon);
         String link = String.format(Locale.US,
                 "https://maps.google.com/?q=%.6f,%.6f", lat, lon);
@@ -4018,14 +5003,16 @@ public class MainActivity extends Activity implements
         if (isCurrent) {
             StringBuilder detail = new StringBuilder();
             if (lastFixAccuracy > 0) {
-                detail.append("\u00B1").append(Math.round(lastFixAccuracy))
-                        .append(" m");
+                detail.append(formatAccuracy(lastFixAccuracy));
             }
             if (detail.length() > 0) detail.append(", ");
             if (lastKnownOnly) detail.append("last known, ");
             detail.append(lastFixTime > 0
                     ? formatAge(lastFixTime) : "age unknown");
             text += " (" + detail.toString() + ")";
+        }
+        if (note != null && note.length() > 0) {
+            text += "\n" + note;
         }
         text += "\n" + link;
         Intent intent = new Intent(Intent.ACTION_SEND);
@@ -4041,14 +5028,76 @@ public class MainActivity extends Activity implements
         return result[0];
     }
 
+    // Units (v1.31): every distance / speed / altitude /
+    // accuracy readout goes through these helpers. Metric is
+    // the default and byte-identical to v1.30 output.
     private String formatDistance(double metres) {
-        if (metres < 1000) return Math.round(metres) + " m away";
-        return String.format(Locale.US, "%.1f km away", metres / 1000.0);
+        return formatDistanceShort(metres) + " away";
     }
 
     private String formatDistanceShort(double metres) {
+        if (imperialUnits) {
+            double feet = metres * 3.28084;
+            if (feet < 1000) return Math.round(feet) + " ft";
+            return String.format(Locale.US, "%.1f mi",
+                    metres / 1609.344);
+        }
         if (metres < 1000) return Math.round(metres) + " m";
         return String.format(Locale.US, "%.1f km", metres / 1000.0);
+    }
+
+    private String formatAltitude(double metres) {
+        if (imperialUnits) {
+            return Math.round(metres * 3.28084) + " ft";
+        }
+        return Math.round(metres) + " m";
+    }
+
+    private String formatSpeed(float metresPerSecond) {
+        if (imperialUnits) {
+            return String.format(Locale.US, "%.1f mph",
+                    metresPerSecond * 2.23694f);
+        }
+        return String.format(Locale.US, "%.1f km/h",
+                metresPerSecond * 3.6f);
+    }
+
+    private String formatAccuracy(float metres) {
+        if (imperialUnits) {
+            return "\u00B1" + Math.round(metres * 3.28084f) + " ft";
+        }
+        return "\u00B1" + Math.round(metres) + " m";
+    }
+
+    // Coordinates in the chosen format (v1.31): decimal degrees
+    // (default, as before) or DMS. Share/export text stays
+    // decimal so links keep working everywhere.
+    private String formatCoordinates(double lat, double lon) {
+        if (!dmsCoords) {
+            return String.format(Locale.US, "%.6f, %.6f", lat, lon);
+        }
+        return dmsPart(lat, "N", "S") + "  " + dmsPart(lon, "E", "W");
+    }
+
+    private String dmsPart(double value, String positive,
+                           String negative) {
+        String hemi = value < 0 ? negative : positive;
+        double abs = Math.abs(value);
+        int degrees = (int) abs;
+        double minutesFull = (abs - degrees) * 60.0;
+        int minutes = (int) minutesFull;
+        double seconds = (minutesFull - minutes) * 60.0;
+        seconds = Math.round(seconds * 10.0) / 10.0;
+        if (seconds >= 60.0) {
+            seconds = 0;
+            minutes++;
+        }
+        if (minutes >= 60) {
+            minutes = 0;
+            degrees++;
+        }
+        return String.format(Locale.US, "%d\u00B0%02d'%04.1f\"%s",
+                degrees, minutes, seconds, hemi);
     }
 
     private String formatAge(long timeMillis) {
@@ -4084,20 +5133,20 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("\u25CE",
-                Color.rgb(254, 226, 226), Color.rgb(153, 27, 27),
+                dangerBgColor(), dangerFgColor(),
                 "Location permission off",
                 "Compass Map cannot show your position without it. "
                         + "The map, spots and Go still work. "
                         + "You can allow it in Settings."));
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button settings = makeDialogButton("Open Settings",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -4127,7 +5176,7 @@ public class MainActivity extends Activity implements
                 infoText.setText("Location permission denied");
                 detailText.setText("Map still works: drag and pinch to explore.");
                 setGpsStatus("\u25CF No permission",
-                        Color.rgb(254, 226, 226), Color.rgb(153, 27, 27));
+                        dangerBgColor(), dangerFgColor());
                 showPermissionDeniedDialog();
             }
         }
@@ -4242,18 +5291,18 @@ public class MainActivity extends Activity implements
             final Dialog dialog = createDialog();
             LinearLayout card = dialogCard();
             card.addView(dialogHeader("\u25CE",
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14),
+                    warnBgColor(), warnFgColor(),
                     "Location is off",
                     "Turn on Location to show your position on the map."));
             Button notNow = makeDialogButton("Not now",
-                    Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                    COLOR_INK, new View.OnClickListener() {
+                    surfaceColor(), surfacePressedColor(),
+                    inkColor(), new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
                         }
                     });
             Button settings = makeDialogButton("Open settings",
-                    COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                    accentColor(), accentDarkColor(), Color.WHITE,
                     new View.OnClickListener() {
                         public void onClick(View v) {
                             dialog.dismiss();
@@ -4347,28 +5396,28 @@ public class MainActivity extends Activity implements
             mapView.setCenter(curLat, curLon);
         }
 
-        infoText.setText(String.format(Locale.US, "%.6f, %.6f",
-                curLat, curLon));
+        infoText.setText(formatCoordinates(curLat, curLon));
         StringBuilder sb = new StringBuilder();
         if (accuracy > 0) {
-            sb.append("\u00B1").append(Math.round(accuracy)).append(" m");
+            sb.append(formatAccuracy(accuracy));
         }
         // Altitude + speed always shown (v1.28), dash when the
         // fix does not carry them, so the readout shape is
         // stable. Same single detail line: no card growth.
         if (sb.length() > 0) sb.append("  \u2022  ");
         if (location.hasAltitude()) {
-            sb.append("alt ").append(Math.round(location.getAltitude()))
-                    .append(" m");
+            sb.append("alt ")
+                    .append(formatAltitude(location.getAltitude()));
         } else {
-            sb.append("alt \u2014 m");
+            sb.append("alt \u2014 ")
+                    .append(imperialUnits ? "ft" : "m");
         }
         sb.append("  \u2022  ");
         if (location.hasSpeed()) {
-            sb.append(String.format(Locale.US, "%.1f km/h",
-                    location.getSpeed() * 3.6f));
+            sb.append(formatSpeed(location.getSpeed()));
         } else {
-            sb.append("\u2014 km/h");
+            sb.append("\u2014 ")
+                    .append(imperialUnits ? "mph" : "km/h");
         }
         if (isApproximateOnly()) {
             if (sb.length() > 0) sb.append("  \u2022  ");
@@ -4387,21 +5436,22 @@ public class MainActivity extends Activity implements
                         : "Location fix received"));
         if (isApproximateOnly()) {
             setGpsStatus("\u25CF Approximate",
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                    warnBgColor(), warnFgColor());
         } else if (isLastKnown) {
             setGpsStatus("\u25CF Last known",
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                    warnBgColor(), warnFgColor());
         } else if (locationStale) {
             setGpsStatus("\u25CF Last fix " + formatAge(fixTime),
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                    warnBgColor(), warnFgColor());
         } else {
             setGpsStatus("\u25CF Fixed",
-                    Color.rgb(220, 252, 231), Color.rgb(22, 101, 52));
+                    successBgColor(), successFgColor());
         }
         // Declination may have just become known: dial frame,
         // sun/Qibla markers and any open tools rows follow.
         updateHeadingDisplay();
         refreshSunQiblaMarkers();
+        refreshTargetMarker();
         updateToolsLiveRows();
         updateGuide();
     }
@@ -4420,20 +5470,20 @@ public class MainActivity extends Activity implements
         LinearLayout card = dialogCard();
         String age = lastFixTime > 0 ? formatAge(lastFixTime) : "unknown";
         card.addView(dialogHeader("\u26A0",
-                Color.rgb(254, 243, 199), Color.rgb(146, 64, 14),
+                warnBgColor(), warnFgColor(),
                 "Position may be outdated",
                 "Position may be outdated (" + age
                         + (lastKnownOnly ? ", last known" : "")
                         + "). Continue?"));
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
-                COLOR_INK, new View.OnClickListener() {
+                surfaceColor(), surfacePressedColor(),
+                inkColor(), new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button cont = makeDialogButton(action + " anyway",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
@@ -4466,7 +5516,7 @@ public class MainActivity extends Activity implements
         if (status == LocationProvider.OUT_OF_SERVICE) {
             detailText.setText("GPS out of service. Waiting for a fix...");
             setGpsStatus("\u25CF GPS searching",
-                    Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                    warnBgColor(), warnFgColor());
         }
     }
 
@@ -4709,10 +5759,10 @@ public class MainActivity extends Activity implements
             mapView.setLocationStale(true);
             if (isApproximateOnly()) {
                 setGpsStatus("\u25CF Approximate",
-                        Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                        warnBgColor(), warnFgColor());
             } else {
                 setGpsStatus("\u25CF Last fix " + formatAge(lastFixTime),
-                        Color.rgb(254, 243, 199), Color.rgb(146, 64, 14));
+                        warnBgColor(), warnFgColor());
             }
         }
     }
@@ -4751,6 +5801,7 @@ public class MainActivity extends Activity implements
         staleHandler.removeCallbacks(staleRunnable);
         staleHandler.postDelayed(staleRunnable, 15000);
         refreshSunQiblaMarkers(); // sun has moved while paused
+        refreshTargetMarker();
         if (undoBar != null && undoBar.getVisibility() == View.VISIBLE) {
             undoHandler.removeCallbacks(undoHideRunnable);
             undoHandler.postDelayed(undoHideRunnable, 5000);
@@ -4777,19 +5828,19 @@ public class MainActivity extends Activity implements
     private void showGoDialog() {
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
-        card.addView(dialogHeader("\u2316", COLOR_CHIP_BG, COLOR_ACCENT,
+        card.addView(dialogHeader("\u2316", chipBgColor(), accentColor(),
                 "Go to coordinates",
                 "Paste lat, lon, a geo: link or a Google Maps link"));
 
         final EditText input = new EditText(this);
         input.setSingleLine(true);
         input.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
-        input.setTextColor(COLOR_INK);
+        input.setTextColor(inkColor());
         input.setHint("22.3193, 114.1694");
-        input.setHintTextColor(Color.rgb(148, 163, 184));
+        input.setHintTextColor(hintColor());
         input.setPadding(dp(14), dp(13), dp(14), dp(13));
-        input.setBackground(roundedBg(Color.rgb(248, 250, 252), 14,
-                Color.rgb(203, 213, 225)));
+        input.setBackground(roundedBg(rowBgColor(), 14,
+                inputStrokeColor()));
         LinearLayout.LayoutParams inputParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -4797,7 +5848,7 @@ public class MainActivity extends Activity implements
         card.addView(input, inputParams);
 
         Button save = makeDialogButton("\u2605  Save spot",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         double[] ll = parseCoordinates(
@@ -4818,14 +5869,14 @@ public class MainActivity extends Activity implements
         card.addView(save, saveParams);
 
         Button cancel = makeDialogButton("Cancel",
-                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240), COLOR_INK,
+                surfaceColor(), surfacePressedColor(), inkColor(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dialog.dismiss();
                     }
                 });
         Button show = makeDialogButton("Show on map",
-                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                accentColor(), accentDarkColor(), Color.WHITE,
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         double[] ll = parseCoordinates(
@@ -4953,6 +6004,11 @@ public class MainActivity extends Activity implements
                 o.put("lon", spot.lon);
                 o.put("time", spot.time);
                 if (spot.hidden) o.put("hidden", true);
+                int color = Spot.clampColor(spot.color);
+                if (color != 0) o.put("color", color);
+                if (spot.note != null && spot.note.length() > 0) {
+                    o.put("note", spot.note);
+                }
                 arr.put(o);
             }
             out = getContentResolver().openOutputStream(uri);
@@ -5028,6 +6084,13 @@ public class MainActivity extends Activity implements
                                             System.currentTimeMillis()));
                             candidate.hidden =
                                     o.optBoolean("hidden", false);
+                            candidate.color = Spot.clampColor(
+                                    o.optInt("color", 0));
+                            String note = o.optString("note", "");
+                            if (note.length() > 200) {
+                                note = note.substring(0, 200);
+                            }
+                            candidate.note = note;
                             candidates.add(candidate);
                         } catch (Exception e) {
                             skippedCount++;

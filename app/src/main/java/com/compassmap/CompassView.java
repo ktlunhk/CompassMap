@@ -34,6 +34,9 @@ public class CompassView extends View {
     private boolean hasSun = false;
     private float qiblaBearing = 0f; // bearing to the Kaaba
     private boolean hasQibla = false;
+    private float targetBearing = 0f; // locked target bearing (v1.31)
+    private boolean hasTarget = false;
+    private boolean nightTheme = false;
     // SensorManager SENSOR_STATUS_* values; -1 = unknown yet.
     private int accuracyState = -1;
     // Heading at last invalidate, for the >=1 degree redraw throttle.
@@ -44,6 +47,7 @@ public class CompassView extends View {
     private final Path needlePath = new Path();
     private final Path tailPath = new Path();
     private final Path indexPath = new Path();
+    private final Path targetPath = new Path();
     private final Paint.FontMetrics pillFontMetrics = new Paint.FontMetrics();
     private final Paint.FontMetrics letterFontMetrics = new Paint.FontMetrics();
 
@@ -68,6 +72,7 @@ public class CompassView extends View {
     private Paint sunPaint;
     private Paint qiblaPaint;
     private Paint accuracyPaint;
+    private Paint targetPaint;
 
     public CompassView(Context ctx) {
         super(ctx);
@@ -179,6 +184,56 @@ public class CompassView extends View {
         accuracyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         accuracyPaint.setColor(Color.rgb(148, 163, 184));
         accuracyPaint.setStyle(Paint.Style.FILL);
+
+        // Target bearing marker (v1.31): magenta triangle on the
+        // rim, distinct from sun yellow / Qibla green / guide
+        // orange / accuracy dot.
+        targetPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        targetPaint.setColor(Color.rgb(192, 38, 211));
+        targetPaint.setStyle(Paint.Style.FILL);
+    }
+
+    // Night/red dial palette (v1.31). Off restores the exact
+    // day colours set in init().
+    public void setNightTheme(boolean night) {
+        if (nightTheme == night) return;
+        nightTheme = night;
+        if (night) {
+            bgPaint.setColor(Color.argb(244, 26, 6, 6));
+            ringPaint.setColor(Color.rgb(90, 31, 26));
+            innerRingPaint.setColor(Color.rgb(58, 19, 15));
+            tickPaint.setColor(Color.rgb(168, 90, 78));
+            tickMajorPaint.setColor(Color.rgb(255, 138, 117));
+            textPaint.setColor(Color.rgb(255, 180, 162));
+            mutedPaint.setColor(Color.rgb(196, 106, 90));
+            northPaint.setColor(Color.rgb(255, 59, 48));
+            needlePaint.setColor(Color.rgb(255, 59, 48));
+            needleTailPaint.setColor(Color.rgb(122, 58, 50));
+            hubPaint.setColor(Color.rgb(42, 13, 11));
+            hubRingPaint.setColor(Color.rgb(255, 138, 117));
+            pillPaint.setColor(Color.rgb(67, 23, 19));
+            pillTextPaint.setColor(Color.rgb(255, 217, 210));
+            guideRingPaint.setColor(Color.rgb(255, 233, 228));
+            indexPaint.setColor(Color.rgb(255, 138, 117));
+        } else {
+            bgPaint.setColor(Color.argb(244, 255, 255, 255));
+            ringPaint.setColor(Color.rgb(226, 232, 240));
+            innerRingPaint.setColor(Color.rgb(238, 242, 247));
+            tickPaint.setColor(Color.rgb(148, 163, 184));
+            tickMajorPaint.setColor(Color.rgb(71, 85, 105));
+            textPaint.setColor(Color.rgb(23, 32, 42));
+            mutedPaint.setColor(Color.rgb(100, 116, 139));
+            northPaint.setColor(Color.rgb(211, 47, 47));
+            needlePaint.setColor(Color.rgb(211, 47, 47));
+            needleTailPaint.setColor(Color.rgb(148, 163, 184));
+            hubPaint.setColor(Color.WHITE);
+            hubRingPaint.setColor(Color.rgb(71, 85, 105));
+            pillPaint.setColor(Color.rgb(15, 23, 42));
+            pillTextPaint.setColor(Color.WHITE);
+            guideRingPaint.setColor(Color.WHITE);
+            indexPaint.setColor(Color.rgb(71, 85, 105));
+        }
+        invalidate();
     }
 
     private float dp(float v) {
@@ -253,6 +308,22 @@ public class CompassView extends View {
                 && headingDiff(qiblaBearing, normalized) < 0.5f) return;
         qiblaBearing = normalized;
         hasQibla = active;
+        lastDrawnHeading = heading;
+        invalidate();
+    }
+
+    // Magenta target-bearing triangle (v1.31), bearing already
+    // in the current north frame like the guide marker, so it
+    // meets the top index when the phone faces the target in
+    // both true and magnetic modes.
+    public void setTargetBearing(float degrees, boolean active) {
+        float normalized = normalize360(degrees);
+        if (hasTarget == active
+                && headingDiff(targetBearing, normalized) < 0.5f) {
+            return;
+        }
+        targetBearing = normalized;
+        hasTarget = active;
         lastDrawnHeading = heading;
         invalidate();
     }
@@ -381,6 +452,43 @@ public class CompassView extends View {
             float qy = cy - (float) (Math.cos(rel) * (r - dp(9)));
             canvas.drawCircle(qx, qy, dp(5), guideRingPaint);
             canvas.drawCircle(qx, qy, dp(3.6f), qiblaPaint);
+        }
+
+        if (hasTarget) {
+            // Triangle pointing outward at the rim (v1.31),
+            // under the guide marker so guiding wins overlaps.
+            double rel = Math.toRadians(targetBearing - heading);
+            float sin = (float) Math.sin(rel);
+            float cos = (float) Math.cos(rel);
+            float tipX = cx + sin * (r - dp(2));
+            float tipY = cy - cos * (r - dp(2));
+            float baseX = cx + sin * (r - dp(13));
+            float baseY = cy - cos * (r - dp(13));
+            // Tangent direction for the triangle base corners.
+            float tanX = cos;
+            float tanY = sin;
+            targetPath.reset();
+            targetPath.moveTo(tipX, tipY);
+            targetPath.lineTo(baseX - tanX * dp(5.5f),
+                    baseY - tanY * dp(5.5f));
+            targetPath.lineTo(baseX + tanX * dp(5.5f),
+                    baseY + tanY * dp(5.5f));
+            targetPath.close();
+            canvas.drawPath(targetPath, guideRingPaint);
+            // Slightly smaller magenta triangle inside the ring
+            // colour outline drawn above.
+            float inTipX = cx + sin * (r - dp(4));
+            float inTipY = cy - cos * (r - dp(4));
+            float inBaseX = cx + sin * (r - dp(12));
+            float inBaseY = cy - cos * (r - dp(12));
+            targetPath.reset();
+            targetPath.moveTo(inTipX, inTipY);
+            targetPath.lineTo(inBaseX - tanX * dp(4),
+                    inBaseY - tanY * dp(4));
+            targetPath.lineTo(inBaseX + tanX * dp(4),
+                    inBaseY + tanY * dp(4));
+            targetPath.close();
+            canvas.drawPath(targetPath, targetPaint);
         }
 
         if (hasGuide) {
