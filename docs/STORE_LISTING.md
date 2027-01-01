@@ -1,6 +1,6 @@
 # Google Play store listing — Compass Map
 
-(Texts for v1.27, versionCode 28. "Cache this area" / offline area
+(Texts for v1.28, versionCode 29. "Cache this area" / offline area
 download was removed in v1.17 for the OpenStreetMap tile policy, so
 the listing makes no offline-download claim.)
 
@@ -16,6 +16,10 @@ where you are and helps you find your way back to places you saved.
 
 • Live compass dial with true-north heading (magnetic declination
   corrected), draggable anywhere on the map
+• Compass tools: switch between true and magnetic north, check
+  compass accuracy with a calibration guide and magnetic-field
+  readout, see sunrise/sunset with a sun marker on the dial, and
+  an optional Qibla direction marker — all computed on-device
 • GPS blue dot with accuracy circle and heading cone on an
   OpenStreetMap map — drag to pan, pinch or double-tap to zoom
 • Center button follows your location; street and building names can

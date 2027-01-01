@@ -18,12 +18,24 @@ import android.view.View;
 // stay fixed. (v1.24 rotated the needle alone against a fixed dial, so
 // facing east the needle pointed at the W letter; before that the dial
 // rotated and the needle stayed fixed pointing up, which read as a
-// stuck needle.) Heading is fed in from MainActivity.
+// stuck needle.) Heading is fed in from MainActivity, already in the
+// selected north frame (true or magnetic, v1.28): the degree pill
+// labels it degT or degM, and the guide / sun / Qibla rim markers are
+// fed in the same frame so marker-minus-heading stays correct in
+// both modes. A small fixed dot at the upper-left rim shows sensor
+// accuracy (green/amber/orange/red, grey = unknown).
 public class CompassView extends View {
     private float heading = 0f; // degrees, 0 = north, clockwise
     private boolean hasHeading = false;
-    private float guideBearing = 0f; // absolute bearing to guided spot
+    private boolean magneticNorth = false;
+    private float guideBearing = 0f; // bearing to guided spot
     private boolean hasGuide = false;
+    private float sunBearing = 0f; // bearing to the sun
+    private boolean hasSun = false;
+    private float qiblaBearing = 0f; // bearing to the Kaaba
+    private boolean hasQibla = false;
+    // SensorManager SENSOR_STATUS_* values; -1 = unknown yet.
+    private int accuracyState = -1;
     // Heading at last invalidate, for the >=1 degree redraw throttle.
     private float lastDrawnHeading = -999f;
 
@@ -53,6 +65,9 @@ public class CompassView extends View {
     private Paint guideRingPaint;
     private Paint shadowPaint;
     private Paint indexPaint;
+    private Paint sunPaint;
+    private Paint qiblaPaint;
+    private Paint accuracyPaint;
 
     public CompassView(Context ctx) {
         super(ctx);
@@ -149,6 +164,21 @@ public class CompassView extends View {
         shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         shadowPaint.setColor(Color.argb(60, 0, 0, 0));
         shadowPaint.setStyle(Paint.Style.FILL);
+
+        // Rim markers (v1.28): sun = yellow, Qibla = green. Both
+        // smaller than the orange guide marker and drawn under it,
+        // so guiding always wins when markers overlap.
+        sunPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        sunPaint.setColor(Color.rgb(234, 179, 8));
+        sunPaint.setStyle(Paint.Style.FILL);
+
+        qiblaPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        qiblaPaint.setColor(Color.rgb(22, 163, 74));
+        qiblaPaint.setStyle(Paint.Style.FILL);
+
+        accuracyPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        accuracyPaint.setColor(Color.rgb(148, 163, 184));
+        accuracyPaint.setStyle(Paint.Style.FILL);
     }
 
     private float dp(float v) {
@@ -193,6 +223,45 @@ public class CompassView extends View {
         guideBearing = normalized;
         hasGuide = active;
         lastDrawnHeading = heading;
+        invalidate();
+    }
+
+    // True/magnetic label for the degree pill (v1.28). The heading
+    // value itself is converted by MainActivity.
+    public void setMagneticNorth(boolean magnetic) {
+        if (magneticNorth == magnetic) return;
+        magneticNorth = magnetic;
+        invalidate();
+    }
+
+    // Yellow sun marker on the rim (v1.28), bearing already in
+    // the current north frame like the guide marker.
+    public void setSunBearing(float degrees, boolean active) {
+        float normalized = normalize360(degrees);
+        if (hasSun == active
+                && headingDiff(sunBearing, normalized) < 0.5f) return;
+        sunBearing = normalized;
+        hasSun = active;
+        lastDrawnHeading = heading;
+        invalidate();
+    }
+
+    // Green Qibla marker on the rim (v1.28), same frame rule.
+    public void setQiblaBearing(float degrees, boolean active) {
+        float normalized = normalize360(degrees);
+        if (hasQibla == active
+                && headingDiff(qiblaBearing, normalized) < 0.5f) return;
+        qiblaBearing = normalized;
+        hasQibla = active;
+        lastDrawnHeading = heading;
+        invalidate();
+    }
+
+    // Sensor accuracy dot (v1.28): SensorManager status values
+    // 3 high / 2 medium / 1 low / 0 unreliable, -1 unknown.
+    public void setAccuracyState(int state) {
+        if (accuracyState == state) return;
+        accuracyState = state;
         invalidate();
     }
 
@@ -274,6 +343,46 @@ public class CompassView extends View {
         indexPath.close();
         canvas.drawPath(indexPath, indexPaint);
 
+        // Sensor accuracy dot, fixed at the upper-left rim
+        // (v1.28): green high, amber medium, orange low, red
+        // unreliable, grey unknown. Drawn before the travelling
+        // markers so they pass over it.
+        int accuracyColor;
+        if (accuracyState >= 3) {
+            accuracyColor = Color.rgb(22, 163, 74);
+        } else if (accuracyState == 2) {
+            accuracyColor = Color.rgb(217, 119, 6);
+        } else if (accuracyState == 1) {
+            accuracyColor = Color.rgb(234, 88, 12);
+        } else if (accuracyState == 0) {
+            accuracyColor = Color.rgb(211, 47, 47);
+        } else {
+            accuracyColor = Color.rgb(148, 163, 184);
+        }
+        accuracyPaint.setColor(accuracyColor);
+        float accOff = (r - dp(9)) * 0.7071f;
+        canvas.drawCircle(cx - accOff, cy - accOff, dp(4.5f),
+                guideRingPaint);
+        canvas.drawCircle(cx - accOff, cy - accOff, dp(3.2f),
+                accuracyPaint);
+
+        // Sun (yellow) and Qibla (green) rim markers (v1.28),
+        // smaller than the guide marker and under it.
+        if (hasSun) {
+            double rel = Math.toRadians(sunBearing - heading);
+            float sx = cx + (float) (Math.sin(rel) * (r - dp(9)));
+            float sy = cy - (float) (Math.cos(rel) * (r - dp(9)));
+            canvas.drawCircle(sx, sy, dp(5), guideRingPaint);
+            canvas.drawCircle(sx, sy, dp(3.6f), sunPaint);
+        }
+        if (hasQibla) {
+            double rel = Math.toRadians(qiblaBearing - heading);
+            float qx = cx + (float) (Math.sin(rel) * (r - dp(9)));
+            float qy = cy - (float) (Math.cos(rel) * (r - dp(9)));
+            canvas.drawCircle(qx, qy, dp(5), guideRingPaint);
+            canvas.drawCircle(qx, qy, dp(3.6f), qiblaPaint);
+        }
+
         if (hasGuide) {
             double rel = Math.toRadians(guideBearing - heading);
             float gx = cx + (float) (Math.sin(rel) * (r - dp(9)));
@@ -287,8 +396,11 @@ public class CompassView extends View {
         canvas.drawCircle(cx, cy, dp(5), hubRingPaint);
 
         // Degree pill under the centre. % 360 so 359.6 shows 0, never 360.
+        // T/M suffix names the north frame (v1.28).
         int shown = ((Math.round(heading) % 360) + 360) % 360;
-        String label = hasHeading ? (shown + "\u00B0") : "--\u00B0";
+        String label = hasHeading
+                ? (shown + "\u00B0" + (magneticNorth ? "M" : "T"))
+                : "--\u00B0";
         float textW = pillTextPaint.measureText(label);
         float pillW = textW + dp(16);
         float pillH = dp(18);

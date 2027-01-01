@@ -62,6 +62,7 @@ import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.Locale;
+import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -72,6 +73,9 @@ import java.util.regex.Pattern;
 //  - Share current location, save spots (current place or long-press the
 //    map), then show / share / delete them from the Spots list
 // Plain Java, no AndroidX, no lambdas. minSdk 21, targetSdk 36
+// v1.28: compass tools (true/magnetic north, accuracy dot +
+// calibration guide, magnetic field strength, sunrise/sunset +
+// sun marker, Qibla marker), altitude/speed always in detail line.
 // v1.17: keep-screen-on guide toggle, About/privacy, adaptive
 // location rates, stale-fix honesty, undo-delete, import fixes.
 // (Google Play requirement from v1.15; release builds run in
@@ -93,6 +97,7 @@ public class MainActivity extends Activity implements
     private static final int ID_HELP = 8;
     private static final int ID_GO = 9;
     private static final int ID_INFO = 10;
+    private static final int ID_TOOLS = 11;
     // Text zoom steps, up to 1000%. Default is 160% (index 1).
     private static final float[] LABEL_SCALES =
             new float[]{1.0f, 1.6f, 2.5f, 4.0f, 6.5f, 10.0f};
@@ -244,6 +249,34 @@ public class MainActivity extends Activity implements
     private String lastGuideText = null;
     private boolean headingUnreliable = false;
     private boolean guideArrivedVibrated = false;
+
+    // Compass tools (v1.28). Internal heading/bearings always stay
+    // true-north; magnetic mode only changes what is displayed
+    // (display = true - declination), so guide turn directions
+    // and the map cone need no frame juggling.
+    private boolean magneticNorth = false;
+    private boolean sunMarkerOn = true;
+    private boolean qiblaMarkerOn = false;
+    // Sensor accuracy per source (SensorManager SENSOR_STATUS_*,
+    // -1 = not reported yet) and the rotation-vector heading
+    // accuracy estimate in radians (-1 = unknown).
+    private int magneticAccuracy = -1;
+    private int rotationAccuracy = -1;
+    private float headingAccuracyRad = -1f;
+    private float fieldStrengthUt = 0f;
+    private boolean hasFieldStrength = false;
+    // Live-updated rows while the tools / calibration dialog is
+    // open; refreshed from the sensor handler when showing.
+    private Dialog toolsDialog = null;
+    private TextView toolsAccuracyText = null;
+    private TextView toolsFieldText = null;
+    private TextView toolsSunText = null;
+    private TextView toolsDeclinationText = null;
+    private TextView toolsQiblaSubText = null;
+    private Dialog calibDialog = null;
+    private TextView calibStatusText = null;
+    private String lastToolsFieldText = null;
+    private String lastCalibStatusText = null;
 
     private ArrayList<Spot> spots = new ArrayList<Spot>();
     private int selectedSpot = -1;
@@ -453,6 +486,10 @@ public class MainActivity extends Activity implements
         detailText.setText("Drag to explore, pinch to zoom. Long-press to save a spot.");
         detailText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         detailText.setTextColor(COLOR_MUTED);
+        // One line always (v1.28): the accuracy/altitude/speed
+        // readout must never wrap and grow the top card.
+        detailText.setSingleLine(true);
+        detailText.setEllipsize(TextUtils.TruncateAt.END);
         LinearLayout.LayoutParams detailParams = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT);
@@ -699,14 +736,22 @@ public class MainActivity extends Activity implements
         bottomBar.setElevation(dp(10));
         bottomBar.setPadding(dp(8), dp(8), dp(8), dp(8));
 
-        recenterButton = makeButton("\u25CE  Center", ID_RECENTER, true);
-        bottomBar.addView(recenterButton, buttonParams(1.35f));
-        bottomBar.addView(makeButton("\u2197  Share", ID_SHARE, false),
+        // Five actions since v1.28 (Tools added): single-space
+        // labels so every button fits a 360dp portrait bar, and
+        // makeButton ellipsizes instead of wrapping in narrow
+        // split panes. Bar height is unchanged.
+        recenterButton = makeButton("\u25CE Center", ID_RECENTER, true);
+        bottomBar.addView(recenterButton, buttonParams(1.3f));
+        bottomBar.addView(makeButton("\u2197 Share", ID_SHARE, false),
                 buttonParams(1.0f));
-        bottomBar.addView(makeButton("\u2605  Save", ID_SAVE, false),
+        bottomBar.addView(makeButton("\u2605 Save", ID_SAVE, false),
                 buttonParams(1.0f));
-        bottomBar.addView(makeButton("\u2691  Spots", ID_SPOTS, false),
+        bottomBar.addView(makeButton("\u2691 Spots", ID_SPOTS, false),
                 buttonParams(1.0f));
+        Button toolsButton = makeButton("\u2726 Tools", ID_TOOLS, false);
+        toolsButton.setContentDescription("Compass tools: north mode, "
+                + "accuracy, calibration, sun and Qibla");
+        bottomBar.addView(toolsButton, buttonParams(1.0f));
 
         final FrameLayout.LayoutParams bottomParams = new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -869,6 +914,14 @@ public class MainActivity extends Activity implements
         keepScreenOnWhileGuiding = uiPrefs.getBoolean(
                 "keep_screen_on_guide", true);
         updateScreenButton();
+        // Compass tools toggles (v1.28).
+        magneticNorth = uiPrefs.getBoolean("north_magnetic", false);
+        sunMarkerOn = uiPrefs.getBoolean("sun_marker", true);
+        qiblaMarkerOn = uiPrefs.getBoolean("qibla_marker", false);
+        compassView.setMagneticNorth(magneticNorth);
+        compassView.setContentDescription("Compass. Drag to move, "
+                + "double-tap to reset position. "
+                + (magneticNorth ? "Magnetic north." : "True north."));
 
         locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
         sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
@@ -1353,6 +1406,10 @@ public class MainActivity extends Activity implements
             b.setElevation(0);
         }
         b.setMinHeight(dp(48));
+        // Never wrap to a second line in a narrow split pane
+        // (v1.28, five bottom-bar buttons): ellipsize instead.
+        b.setSingleLine(true);
+        b.setEllipsize(TextUtils.TruncateAt.END);
         b.setContentDescription(text.replaceAll("^[^A-Za-z]+", "").trim());
         b.setOnClickListener(this);
         return b;
@@ -1421,6 +1478,8 @@ public class MainActivity extends Activity implements
             }
         } else if (id == ID_SPOTS) {
             showSpotsList();
+        } else if (id == ID_TOOLS) {
+            showToolsDialog();
         } else if (id == ID_HELP) {
             showHelpDialog();
         } else if (id == ID_INFO) {
@@ -1939,6 +1998,11 @@ public class MainActivity extends Activity implements
                 "Drag windows by the handle at the top; "
                         + "double-tap the handle to re-centre.",
                 "Tap Go to jump to coordinates or a pasted maps link.",
+                "Tap Tools for true/magnetic north, compass "
+                        + "accuracy and calibration, sunrise/sunset, "
+                        + "and the sun / Qibla dial markers. The small "
+                        + "dot on the dial is green when accuracy "
+                        + "is high.",
                 "In Spots, Export / Import backs up your saved spots.",
                 "Tap the coordinates at the top to copy them.",
                 "While guiding, tap the orange bar or \u2715 to stop; "
@@ -1981,7 +2045,7 @@ public class MainActivity extends Activity implements
         final Dialog dialog = createDialog();
         LinearLayout card = dialogCard();
         card.addView(dialogHeader("i", COLOR_CHIP_BG, COLOR_ACCENT,
-                "Compass Map", "Version 1.27"));
+                "Compass Map", "Version 1.28"));
         String[] lines = new String[]{
                 "Your location stays on this device. Compass Map has "
                         + "no account and sends no location to us.",
@@ -2024,7 +2088,7 @@ public class MainActivity extends Activity implements
                             Intent intent = new Intent(Intent.ACTION_SENDTO,
                                     Uri.parse("mailto:ktlunhk@gmail.com"));
                             intent.putExtra(Intent.EXTRA_SUBJECT,
-                                    "Compass Map 1.27");
+                                    "Compass Map 1.28");
                             startActivity(intent);
                         } catch (Exception e) {
                             copyToClipboard("Compass Map contact",
@@ -2042,6 +2106,501 @@ public class MainActivity extends Activity implements
                 });
         card.addView(dialogButtonRow(email, close));
         showDialog(dialog, card);
+    }
+
+    // ---------- Compass tools (v1.28) ----------
+
+    // Sun (yellow) and Qibla (green) rim markers. Bearings are
+    // computed true, then converted to the displayed north
+    // frame, so in magnetic mode they shift with the dial by
+    // the declination and still point the right way relative
+    // to the phone. Hidden until a location is known.
+    private void refreshSunQiblaMarkers() {
+        if (compassView == null) return;
+        if (!hasLocation) {
+            compassView.setSunBearing(0, false);
+            compassView.setQiblaBearing(0, false);
+            return;
+        }
+        double sunAz = SunCalc.sunAzimuth(curLat, curLon,
+                System.currentTimeMillis());
+        compassView.setSunBearing(displayBearing((float) sunAz),
+                sunMarkerOn);
+        compassView.setQiblaBearing(displayBearing(qiblaBearingTrue()),
+                qiblaMarkerOn);
+    }
+
+    private float qiblaBearingTrue() {
+        // Kaaba, Mecca.
+        return bearingDegrees(curLat, curLon, 21.4225, 39.8262);
+    }
+
+    private void setMagneticNorth(boolean magnetic) {
+        magneticNorth = magnetic;
+        SharedPreferences prefs = getSharedPreferences(
+                "compassmap_ui", Context.MODE_PRIVATE);
+        prefs.edit().putBoolean("north_magnetic", magnetic).apply();
+        compassView.setMagneticNorth(magnetic);
+        compassView.setContentDescription("Compass. Drag to move, "
+                + "double-tap to reset position. "
+                + (magnetic ? "Magnetic north." : "True north."));
+        lastHeadingText = null;
+        updateHeadingDisplay();
+        refreshSunQiblaMarkers();
+        if (guideSpot >= 0) {
+            lastGuideText = null;
+            updateGuide();
+        }
+        updateToolsLiveRows();
+    }
+
+    private String declinationText() {
+        if (!hasDeclinationPoint) {
+            return "Declination unknown until the first GPS fix; "
+                    + "both modes read the same until then.";
+        }
+        float abs = Math.abs(declination);
+        if (abs < 0.05f) {
+            return "Declination near 0\u00B0 here \u2014 both modes "
+                    + "read the same.";
+        }
+        return String.format(Locale.US,
+                "Declination %.1f\u00B0 %s here \u2014 magnetic "
+                        + "reads %.1f\u00B0 %s than true.",
+                abs, declination < 0 ? "W" : "E", abs,
+                declination < 0 ? "higher" : "lower");
+    }
+
+    private String sunTimesText() {
+        if (!hasLocation) return "Waiting for GPS fix";
+        long[] times = SunCalc.sunriseSunset(curLat, curLon,
+                System.currentTimeMillis(), TimeZone.getDefault());
+        SimpleDateFormat fmt = new SimpleDateFormat("HH:mm",
+                Locale.US);
+        String rise = times[0] >= 0
+                ? fmt.format(new Date(times[0])) : "\u2014";
+        String set = times[1] >= 0
+                ? fmt.format(new Date(times[1])) : "\u2014";
+        if (times[0] < 0 && times[1] < 0) {
+            return SunCalc.sunAltitude(curLat, curLon,
+                    System.currentTimeMillis()) > 0
+                    ? "Polar day \u2014 sun stays up"
+                    : "Polar night \u2014 sun stays down";
+        }
+        return "Sunrise " + rise + " \u2022 Sunset " + set;
+    }
+
+    private boolean fieldInterference() {
+        return hasFieldStrength
+                && (fieldStrengthUt < 25f || fieldStrengthUt > 65f);
+    }
+
+    private String fieldText() {
+        if (!hasFieldStrength) return "No magnetometer reading";
+        return Math.round(fieldStrengthUt) + " \u00B5T"
+                + (fieldInterference()
+                        ? " \u2022 \u26A0 interference nearby"
+                        : " \u2022 normal Earth field");
+    }
+
+    // Refresh live rows in the tools / calibration dialogs.
+    // Called from sensor and location handlers; returns at once
+    // when neither dialog is open, and only touches a TextView
+    // when its text actually changed.
+    private void updateToolsLiveRows() {
+        boolean toolsOpen = toolsDialog != null
+                && toolsDialog.isShowing();
+        boolean calibOpen = calibDialog != null
+                && calibDialog.isShowing();
+        if (!toolsOpen && !calibOpen) return;
+        int state = compassAccuracyState();
+        if (toolsOpen) {
+            if (toolsAccuracyText != null) {
+                String hint = state >= 3
+                        ? "High \u2014 reading should be trustworthy"
+                        : accuracyLabel(state)
+                                + " \u2014 tap to calibrate";
+                if (!hint.equals(toolsAccuracyText.getText())) {
+                    toolsAccuracyText.setText(hint);
+                }
+            }
+            if (toolsFieldText != null) {
+                String text = fieldText();
+                if (!text.equals(lastToolsFieldText)) {
+                    lastToolsFieldText = text;
+                    toolsFieldText.setText(text);
+                    toolsFieldText.setTextColor(fieldInterference()
+                            ? Color.rgb(194, 65, 12) : COLOR_MUTED);
+                }
+            }
+            if (toolsSunText != null) {
+                String text = sunTimesText()
+                        + " \u2022 yellow dot on dial";
+                if (!text.equals(toolsSunText.getText())) {
+                    toolsSunText.setText(text);
+                }
+            }
+            if (toolsDeclinationText != null) {
+                String text = declinationText();
+                if (!text.equals(toolsDeclinationText.getText())) {
+                    toolsDeclinationText.setText(text);
+                }
+            }
+            if (toolsQiblaSubText != null) {
+                String text = hasLocation
+                        ? "Direction to Kaaba: "
+                                + Math.round(displayBearing(
+                                        qiblaBearingTrue()))
+                                + "\u00B0"
+                                + (magneticNorth ? "M" : "T")
+                                + " \u2022 green dot on dial"
+                        : "Waiting for GPS fix";
+                if (!text.equals(toolsQiblaSubText.getText())) {
+                    toolsQiblaSubText.setText(text);
+                }
+            }
+        }
+        if (calibOpen && calibStatusText != null) {
+            String text = "Accuracy: " + accuracyLabel(state)
+                    + " \u2022 Field: " + fieldText();
+            if (!text.equals(lastCalibStatusText)) {
+                lastCalibStatusText = text;
+                calibStatusText.setText(text);
+                calibStatusText.setTextColor(
+                        state >= 3 && !fieldInterference()
+                                ? Color.rgb(22, 101, 52)
+                                : Color.rgb(194, 65, 12));
+            }
+        }
+    }
+
+    // Info row for the tools dialog: icon circle + title +
+    // subtitle, with an optional right-hand view (toggle pill
+    // or chevron). Title/subtitle refs go into refs[0]/refs[1]
+    // when refs is non-null, for live updates.
+    private LinearLayout makeToolsRow(String glyph, int iconBg,
+                                      int iconFg, String title,
+                                      String subtitle, View right,
+                                      TextView[] refs) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(dp(13), dp(11), dp(13), dp(11));
+        StateListDrawable bg = new StateListDrawable();
+        bg.addState(new int[]{android.R.attr.state_pressed},
+                roundedBg(Color.rgb(238, 244, 255), 16, COLOR_STROKE));
+        bg.addState(new int[]{},
+                roundedBg(Color.rgb(248, 250, 252), 16, COLOR_STROKE));
+        row.setBackground(bg);
+        row.addView(makeIconCircle(glyph, iconBg, iconFg, 40));
+        LinearLayout column = new LinearLayout(this);
+        column.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams columnParams = new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        columnParams.leftMargin = dp(12);
+        // Title + right view on one line; subtitle spans the
+        // full column width below, so on a 360dp phone (280dp
+        // dialog) the sunset time / Qibla bearing are not
+        // ellipsized away by the toggle pill.
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView titleView = new TextView(this);
+        titleView.setText(title);
+        titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15.5f);
+        titleView.setTypeface(
+                Typeface.create("sans-serif-medium", Typeface.NORMAL));
+        titleView.setTextColor(COLOR_INK);
+        titleView.setSingleLine(true);
+        titleView.setEllipsize(TextUtils.TruncateAt.END);
+        titleRow.addView(titleView, new LinearLayout.LayoutParams(
+                0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        if (right != null) titleRow.addView(right);
+        column.addView(titleRow);
+        TextView subView = new TextView(this);
+        subView.setText(subtitle);
+        subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        subView.setTextColor(COLOR_MUTED);
+        subView.setMaxLines(2);
+        subView.setEllipsize(TextUtils.TruncateAt.END);
+        column.addView(subView);
+        row.addView(column, columnParams);
+        LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        rowParams.topMargin = dp(9);
+        row.setLayoutParams(rowParams);
+        row.setFocusable(true);
+        row.setContentDescription(title + ". " + subtitle);
+        if (refs != null) {
+            refs[0] = titleView;
+            refs[1] = subView;
+        }
+        return row;
+    }
+
+    private TextView makeTogglePill(boolean on) {
+        TextView pill = new TextView(this);
+        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setGravity(Gravity.CENTER);
+        pill.setPadding(dp(14), dp(6), dp(14), dp(6));
+        pill.setMinWidth(dp(56));
+        styleTogglePill(pill, on);
+        return pill;
+    }
+
+    private void styleTogglePill(TextView pill, boolean on) {
+        pill.setText(on ? "On" : "Off");
+        if (on) {
+            pill.setTextColor(Color.WHITE);
+            pill.setBackground(roundedBg(COLOR_ACCENT, 999, 0));
+        } else {
+            pill.setTextColor(COLOR_MUTED);
+            pill.setBackground(roundedBg(
+                    Color.rgb(226, 232, 240), 999, 0));
+        }
+    }
+
+    private void styleNorthButton(Button button, boolean selected) {
+        if (selected) {
+            button.setTextColor(Color.WHITE);
+            button.setBackground(buttonBg(
+                    COLOR_ACCENT, COLOR_ACCENT_DARK, 11));
+        } else {
+            button.setTextColor(COLOR_MUTED);
+            button.setBackground(buttonBg(Color.TRANSPARENT,
+                    Color.rgb(226, 232, 240), 11));
+        }
+    }
+
+    private void showToolsDialog() {
+        final Dialog dialog = createDialog();
+        toolsDialog = dialog;
+        lastToolsFieldText = null;
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u2726", COLOR_CHIP_BG, COLOR_ACCENT,
+                "Compass tools",
+                "North mode, accuracy, sun and Qibla"));
+
+        // True / magnetic segmented control.
+        LinearLayout northRow = new LinearLayout(this);
+        northRow.setOrientation(LinearLayout.HORIZONTAL);
+        northRow.setBackground(roundedBg(
+                Color.rgb(238, 242, 247), 14, COLOR_STROKE));
+        northRow.setPadding(dp(4), dp(4), dp(4), dp(4));
+        LinearLayout.LayoutParams northParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(52));
+        northParams.topMargin = dp(14);
+        northRow.setLayoutParams(northParams);
+        final Button trueButton = new Button(this);
+        trueButton.setText("True north \u00B0T");
+        final Button magneticButton = new Button(this);
+        magneticButton.setText("Magnetic \u00B0M");
+        Button[] northButtons = new Button[]{trueButton, magneticButton};
+        for (int i = 0; i < northButtons.length; i++) {
+            Button b = northButtons[i];
+            b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            b.setAllCaps(false);
+            b.setTypeface(Typeface.DEFAULT_BOLD);
+            b.setPadding(dp(4), 0, dp(4), 0);
+            b.setStateListAnimator(null);
+            b.setElevation(0);
+            b.setMinHeight(dp(44));
+            LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(
+                    0, LinearLayout.LayoutParams.MATCH_PARENT, 1f);
+            if (i == 0) bp.rightMargin = dp(4);
+            northRow.addView(b, bp);
+        }
+        styleNorthButton(trueButton, !magneticNorth);
+        styleNorthButton(magneticButton, magneticNorth);
+        trueButton.setContentDescription(
+                "True north, matches the map");
+        magneticButton.setContentDescription(
+                "Magnetic north, matches a paper compass");
+        trueButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                setMagneticNorth(false);
+                styleNorthButton(trueButton, true);
+                styleNorthButton(magneticButton, false);
+            }
+        });
+        magneticButton.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                setMagneticNorth(true);
+                styleNorthButton(trueButton, false);
+                styleNorthButton(magneticButton, true);
+            }
+        });
+        card.addView(northRow);
+
+        toolsDeclinationText = new TextView(this);
+        toolsDeclinationText.setText(declinationText());
+        toolsDeclinationText.setTextSize(
+                TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        toolsDeclinationText.setTextColor(COLOR_MUTED);
+        LinearLayout.LayoutParams declParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        declParams.topMargin = dp(7);
+        declParams.leftMargin = dp(4);
+        declParams.rightMargin = dp(4);
+        card.addView(toolsDeclinationText, declParams);
+
+        // Accuracy row: tap opens the calibration guide.
+        TextView chevron = new TextView(this);
+        chevron.setText("\u203A");
+        chevron.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22);
+        chevron.setTextColor(Color.rgb(148, 163, 184));
+        TextView[] accuracyRefs = new TextView[2];
+        LinearLayout accuracyRow = makeToolsRow("\u25C9",
+                COLOR_CHIP_BG, COLOR_ACCENT, "Compass accuracy",
+                "", chevron, accuracyRefs);
+        toolsAccuracyText = accuracyRefs[1];
+        accuracyRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                showCalibrationDialog();
+            }
+        });
+        card.addView(accuracyRow);
+
+        // Magnetic field strength (live).
+        TextView[] fieldRefs = new TextView[2];
+        card.addView(makeToolsRow("\u00B5T", COLOR_CHIP_BG,
+                COLOR_ACCENT, "Magnetic field", "", null, fieldRefs));
+        toolsFieldText = fieldRefs[1];
+
+        // Sun marker toggle; subtitle carries sunrise/sunset.
+        final TextView sunPill = makeTogglePill(sunMarkerOn);
+        TextView[] sunRefs = new TextView[2];
+        LinearLayout sunRow = makeToolsRow("\u2600",
+                Color.rgb(254, 249, 195), Color.rgb(161, 98, 7),
+                "Sun marker", "", sunPill, sunRefs);
+        toolsSunText = sunRefs[1];
+        sunRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                sunMarkerOn = !sunMarkerOn;
+                SharedPreferences prefs = getSharedPreferences(
+                        "compassmap_ui", Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("sun_marker", sunMarkerOn)
+                        .apply();
+                styleTogglePill(sunPill, sunMarkerOn);
+                refreshSunQiblaMarkers();
+            }
+        });
+        card.addView(sunRow);
+
+        // Qibla marker toggle.
+        final TextView qiblaPill = makeTogglePill(qiblaMarkerOn);
+        TextView[] qiblaRefs = new TextView[2];
+        LinearLayout qiblaRow = makeToolsRow("\u25C6",
+                Color.rgb(220, 252, 231), Color.rgb(22, 101, 52),
+                "Qibla marker", "", qiblaPill, qiblaRefs);
+        toolsQiblaSubText = qiblaRefs[1];
+        qiblaRow.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                qiblaMarkerOn = !qiblaMarkerOn;
+                SharedPreferences prefs = getSharedPreferences(
+                        "compassmap_ui", Context.MODE_PRIVATE);
+                prefs.edit().putBoolean("qibla_marker", qiblaMarkerOn)
+                        .apply();
+                styleTogglePill(qiblaPill, qiblaMarkerOn);
+                refreshSunQiblaMarkers();
+            }
+        });
+        card.addView(qiblaRow);
+
+        Button calibrate = makeDialogButton("Calibrate",
+                Color.rgb(238, 242, 247), Color.rgb(219, 228, 240),
+                COLOR_INK, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        showCalibrationDialog();
+                    }
+                });
+        Button close = makeDialogButton("Close",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        card.addView(dialogButtonRow(calibrate, close));
+        showDialog(dialog, card);
+        updateToolsLiveRows();
+    }
+
+    // Calibration guide (v1.28): figure-8 instructions with the
+    // live accuracy / field readout, so the user can watch it
+    // improve. Opened only by the user, never auto-popped.
+    private void showCalibrationDialog() {
+        final Dialog dialog = createDialog();
+        calibDialog = dialog;
+        lastCalibStatusText = null;
+        LinearLayout card = dialogCard();
+        card.addView(dialogHeader("\u25C9", COLOR_CHIP_BG, COLOR_ACCENT,
+                "Calibrate compass",
+                "Figure-8 motion, away from metal"));
+
+        TextView infinity = new TextView(this);
+        infinity.setText("\u221E");
+        infinity.setTextSize(TypedValue.COMPLEX_UNIT_SP, 64);
+        infinity.setTypeface(Typeface.DEFAULT_BOLD);
+        infinity.setTextColor(COLOR_ACCENT);
+        infinity.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams infinityParams =
+                new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT);
+        infinityParams.topMargin = dp(6);
+        card.addView(infinity, infinityParams);
+
+        String[] lines = new String[]{
+                "Hold the phone and wave it in a figure-8 (\u221E), "
+                        + "turning it over as you go, a few times.",
+                "Rotate it around every axis: tilt, roll and spin "
+                        + "so each side faces up in turn.",
+                "Keep away from metal, magnets, speakers and "
+                        + "magnetic phone cases while you do it.",
+                "Stop when the accuracy below reads High and the "
+                        + "dot on the compass dial is green."};
+        for (int i = 0; i < lines.length; i++) {
+            TextView line = new TextView(this);
+            line.setText("\u2022  " + lines[i]);
+            line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+            line.setTextColor(COLOR_INK);
+            LinearLayout.LayoutParams lineParams = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT);
+            lineParams.topMargin = dp(11);
+            card.addView(line, lineParams);
+        }
+
+        calibStatusText = new TextView(this);
+        calibStatusText.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+        calibStatusText.setTypeface(Typeface.DEFAULT_BOLD);
+        calibStatusText.setGravity(Gravity.CENTER);
+        calibStatusText.setPadding(dp(12), dp(10), dp(12), dp(10));
+        calibStatusText.setBackground(roundedBg(
+                Color.rgb(248, 250, 252), 14, COLOR_STROKE));
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT);
+        statusParams.topMargin = dp(16);
+        card.addView(calibStatusText, statusParams);
+
+        Button close = makeDialogButton("Done",
+                COLOR_ACCENT, COLOR_ACCENT_DARK, Color.WHITE,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dialog.dismiss();
+                    }
+                });
+        LinearLayout.LayoutParams closeParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(50));
+        closeParams.topMargin = dp(18);
+        card.addView(close, closeParams);
+        showDialog(dialog, card);
+        updateToolsLiveRows();
     }
 
     private void toast(String msg) {
@@ -3273,7 +3832,13 @@ public class MainActivity extends Activity implements
         double dist = distanceMetres(curLat, curLon, s.lat, s.lon);
         if (dist > 25) guideArrivedVibrated = false; // re-arm arrival
         float bearing = bearingDegrees(curLat, curLon, s.lat, s.lon);
-        compassView.setGuideBearing(bearing, true);
+        // Marker in the displayed north frame (v1.28): in
+        // magnetic mode both marker and dial shift by the
+        // declination, so the marker still sits at the spot's
+        // direction relative to the phone and meets the top
+        // index when you face the spot. Turn text below uses
+        // true bearing - true heading, identical either way.
+        compassView.setGuideBearing(displayBearing(bearing), true);
         String arrow = "\u2191";
         String turn = "";
         if (dist < 15) {
@@ -3309,10 +3874,12 @@ public class MainActivity extends Activity implements
             }
         }
         // Short form + 3-line cap (v1.23): longest form
-        // "arrow 12.3 km . 359deg . right 179deg . warn compass"
-        // is ~42 chars, so the turn tail always fits.
+        // "arrow 12.3 km . 359degT . right 179deg . warn compass"
+        // is ~43 chars, so the turn tail always fits. Bearing
+        // number is in the displayed north frame (v1.28).
         String detail = arrow + " " + formatDistanceShort(dist)
-                + " \u00B7 " + Math.round(bearing) + "\u00B0" + turn
+                + " \u00B7 " + Math.round(displayBearing(bearing))
+                + "\u00B0" + (magneticNorth ? "M" : "T") + turn
                 + (headingUnreliable ? " \u00B7 \u26A0 compass" : "");
         String text = s.name + "|" + detail;
         if (!text.equals(lastGuideText)) {
@@ -3678,15 +4245,22 @@ public class MainActivity extends Activity implements
         if (accuracy > 0) {
             sb.append("\u00B1").append(Math.round(accuracy)).append(" m");
         }
+        // Altitude + speed always shown (v1.28), dash when the
+        // fix does not carry them, so the readout shape is
+        // stable. Same single detail line: no card growth.
+        if (sb.length() > 0) sb.append("  \u2022  ");
         if (location.hasAltitude()) {
-            if (sb.length() > 0) sb.append("  \u2022  ");
             sb.append("alt ").append(Math.round(location.getAltitude()))
                     .append(" m");
+        } else {
+            sb.append("alt \u2014 m");
         }
-        if (location.hasSpeed() && location.getSpeed() > 0.5f) {
-            if (sb.length() > 0) sb.append("  \u2022  ");
+        sb.append("  \u2022  ");
+        if (location.hasSpeed()) {
             sb.append(String.format(Locale.US, "%.1f km/h",
                     location.getSpeed() * 3.6f));
+        } else {
+            sb.append("\u2014 km/h");
         }
         if (isApproximateOnly()) {
             if (sb.length() > 0) sb.append("  \u2022  ");
@@ -3716,6 +4290,11 @@ public class MainActivity extends Activity implements
             setGpsStatus("\u25CF Fixed",
                     Color.rgb(220, 252, 231), Color.rgb(22, 101, 52));
         }
+        // Declination may have just become known: dial frame,
+        // sun/Qibla markers and any open tools rows follow.
+        updateHeadingDisplay();
+        refreshSunQiblaMarkers();
+        updateToolsLiveRows();
         updateGuide();
     }
 
@@ -3791,8 +4370,11 @@ public class MainActivity extends Activity implements
             // Fused orientation from the system. values[4], when
             // present, is the estimated heading accuracy in radians
             // (-1 = unknown); a large value means unreliable.
-            if (event.values.length >= 5 && event.values[4] >= 0) {
-                setHeadingUnreliable(event.values[4] > 0.5f);
+            if (event.values.length >= 5) {
+                float est = event.values[4];
+                boolean wasBad = headingAccuracyRad > 0.5f;
+                headingAccuracyRad = est;
+                if ((est > 0.5f) != wasBad) refreshCompassAccuracy();
             }
             SensorManager.getRotationMatrixFromVector(
                     rotationMatrix, event.values);
@@ -3810,6 +4392,22 @@ public class MainActivity extends Activity implements
                 return; // e.g. phone in free fall / interference
             }
         } else if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            // Field strength for the tools dialog (v1.28), from
+            // the raw sample: Earth's field is ~25-65 uT, far
+            // outside that means interference nearby.
+            float fx = event.values[0];
+            float fy = event.values[1];
+            float fz = event.values[2];
+            fieldStrengthUt = (float) Math.sqrt(
+                    fx * fx + fy * fy + fz * fz);
+            hasFieldStrength = true;
+            updateToolsLiveRows();
+            if (rotationSensor != null) {
+                // Rotation vector drives the heading; the raw
+                // magnetometer is registered only for field
+                // strength + accuracy (v1.28).
+                return;
+            }
             if (!hasGeomagnetic) {
                 System.arraycopy(event.values, 0, geomagnetic, 0, 3);
             } else {
@@ -3866,12 +4464,34 @@ public class MainActivity extends Activity implements
             heading = (heading + diff * 0.25f + 360) % 360;
         }
 
-        compassView.setHeading(heading);
+        // Map cone always true-north (the map is true-oriented);
+        // dial + chip follow the selected north frame (v1.28).
         mapView.setHeading(heading);
+        updateHeadingDisplay();
+        if (guideSpot >= 0) updateGuide();
+    }
+
+    // True bearing/heading -> displayed frame. Magnetic mode
+    // subtracts declination, so dial, guide marker, sun and
+    // Qibla markers all shift together and marker-minus-heading
+    // (where to turn) is identical in both modes.
+    private float displayBearing(float trueDegrees) {
+        float d = magneticNorth
+                ? trueDegrees - declination : trueDegrees;
+        d = d % 360f;
+        if (d < 0) d += 360f;
+        return d;
+    }
+
+    private void updateHeadingDisplay() {
+        if (compassView == null || compassText == null) return;
+        float shown = displayBearing(heading);
+        compassView.setHeading(shown);
         String headingText = headingUnreliable
                 ? "Heading unreliable"
-                : "Heading " + Math.round(heading) + "\u00B0 "
-                        + cardinal(heading);
+                : "Heading " + Math.round(shown) + "\u00B0"
+                        + (magneticNorth ? "M " : "T ")
+                        + cardinal(shown);
         if (!headingText.equals(lastHeadingText)) {
             lastHeadingText = headingText;
             compassText.setText(headingText);
@@ -3886,21 +4506,54 @@ public class MainActivity extends Activity implements
                 }
             }
         }
-        if (guideSpot >= 0) updateGuide();
     }
 
     private void setHeadingUnreliable(boolean unreliable) {
         if (unreliable == headingUnreliable) return;
         headingUnreliable = unreliable;
         lastHeadingText = null; // force the chip text to refresh
-        if (unreliable && compassText != null) {
-            compassText.setText("Heading unreliable");
-            lastHeadingText = "Heading unreliable";
-        }
+        updateHeadingDisplay();
         if (guideSpot >= 0) {
             lastGuideText = null;
             updateGuide();
         }
+    }
+
+    // Accuracy state for the dial dot + tools dialog (v1.28):
+    // worst known sensor status; a large rotation-vector heading
+    // accuracy estimate forces unreliable. -1 = unknown yet.
+    private int compassAccuracyState() {
+        int state = -1;
+        if (magneticAccuracy >= 0) state = magneticAccuracy;
+        if (rotationAccuracy >= 0) {
+            state = state < 0 ? rotationAccuracy
+                    : Math.min(state, rotationAccuracy);
+        }
+        if (headingAccuracyRad > 0.5f) state = 0;
+        return state;
+    }
+
+    private String accuracyLabel(int state) {
+        if (state >= 3) return "High";
+        if (state == 2) return "Medium";
+        if (state == 1) return "Low";
+        if (state == 0) return "Unreliable";
+        return "Unknown";
+    }
+
+    // Recompute reliability + accuracy dot after any accuracy
+    // input changes (v1.28).
+    private void refreshCompassAccuracy() {
+        boolean unreliable = headingAccuracyRad > 0.5f
+                || magneticAccuracy
+                        == SensorManager.SENSOR_STATUS_UNRELIABLE
+                || rotationAccuracy
+                        == SensorManager.SENSOR_STATUS_UNRELIABLE;
+        if (compassView != null) {
+            compassView.setAccuracyState(compassAccuracyState());
+        }
+        setHeadingUnreliable(unreliable);
+        updateToolsLiveRows();
     }
 
     private void lowPass(float[] input, float[] output) {
@@ -3917,14 +4570,23 @@ public class MainActivity extends Activity implements
     }
 
     public void onAccuracyChanged(Sensor sensor, int accuracy) {
-        if (sensor.getType() != Sensor.TYPE_MAGNETIC_FIELD) return;
-        setHeadingUnreliable(
-                accuracy == SensorManager.SENSOR_STATUS_UNRELIABLE);
+        int type = sensor.getType();
+        if (type == Sensor.TYPE_MAGNETIC_FIELD) {
+            magneticAccuracy = accuracy;
+        } else if (type == Sensor.TYPE_ROTATION_VECTOR) {
+            rotationAccuracy = accuracy;
+        } else {
+            return;
+        }
+        refreshCompassAccuracy();
     }
 
     // Amber status + dimmed blue dot when the fix (by its own
     // timestamp) ages out, including a last-known-only position.
     private void checkStaleFix() {
+        // Sun marker follows the clock (v1.28); this runs every
+        // 15 s, far faster than the sun visibly moves.
+        refreshSunQiblaMarkers();
         // GPS stale for over a minute: bring the network provider
         // back until the next good GPS fix.
         if (hasGoodGpsFix && lastGpsFixTime > 0
@@ -3956,15 +4618,16 @@ public class MainActivity extends Activity implements
                 if (rotationSensor != null) {
                     sensorManager.registerListener(this, rotationSensor,
                             SensorManager.SENSOR_DELAY_UI);
-                } else {
-                    if (accelSensor != null) {
-                        sensorManager.registerListener(this, accelSensor,
-                                SensorManager.SENSOR_DELAY_UI);
-                    }
-                    if (magneticSensor != null) {
-                        sensorManager.registerListener(this, magneticSensor,
-                                SensorManager.SENSOR_DELAY_UI);
-                    }
+                } else if (accelSensor != null) {
+                    sensorManager.registerListener(this, accelSensor,
+                            SensorManager.SENSOR_DELAY_UI);
+                }
+                // Magnetometer always (v1.28): field strength +
+                // accuracy for the tools dialog even when the
+                // rotation vector drives the heading.
+                if (magneticSensor != null) {
+                    sensorManager.registerListener(this, magneticSensor,
+                            SensorManager.SENSOR_DELAY_UI);
                 }
             }
         } catch (Throwable ignored) {
@@ -3979,6 +4642,7 @@ public class MainActivity extends Activity implements
         }
         staleHandler.removeCallbacks(staleRunnable);
         staleHandler.postDelayed(staleRunnable, 15000);
+        refreshSunQiblaMarkers(); // sun has moved while paused
         if (undoBar != null && undoBar.getVisibility() == View.VISIBLE) {
             undoHandler.removeCallbacks(undoHideRunnable);
             undoHandler.postDelayed(undoHideRunnable, 5000);

@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.27, versionCode 28): **no signed AAB exists yet** and
+Play status (v1.28, versionCode 29): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,21 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.28 compass tools**: new Tools button opens a Compass
+  tools dialog — true/magnetic north toggle (persisted; dial,
+  heading chip and guide bearing labelled °T/°M; guide marker,
+  sun and Qibla markers shift with the dial by the declination
+  so directions stay correct in both modes), compass accuracy
+  state with a green/amber/orange/red dot on the dial and a
+  figure-8 calibration guide with live readout, magnetic field
+  strength in µT with an interference warning outside
+  25–65 µT, sunrise/sunset times computed offline plus a
+  yellow sun-azimuth marker on the dial rim (default on), and
+  a green Qibla marker (default off). Altitude and speed are
+  now always in the top-card detail line (dash when the fix
+  lacks them; the line is single-line so the card never grows).
+  Bottom bar now has five buttons with single-space labels.
+  All offline, no new permissions. versionCode 29.
 - **v1.27 top-card spacing, tightest**: coordinates row
   minimum height 32dp → 24dp everywhere (portrait and
   compact/landscape, which was 28dp), picked by the user from
