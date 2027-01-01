@@ -113,7 +113,7 @@ public class MapView extends View {
     // not a tile (error page, captive portal, ...) and is rejected.
     private static final int MAX_TILE_BYTES = 512 * 1024;
     private static final String USER_AGENT =
-            "CompassMap/1.32 (+https://github.com/ktlunhk/CompassMap;"
+            "CompassMap/1.33 (+https://github.com/ktlunhk/CompassMap;"
                     + " contact ktlunhk@gmail.com)";
     private float lastDrawnHeading = -999f;
     // Vertical shift of the map centre from the view centre, set by
@@ -123,9 +123,13 @@ public class MapView extends View {
     // projection path uses centerScreenY(), so pan / pinch /
     // long-press / pin taps stay consistent with what is drawn.
     private float centerOffsetY = 0;
-    // Attribution pill lifts clear above the undo pill while
-    // that is shown (v1.22: lift corrected, was 12dp short).
-    private boolean attributionLifted = false;
+    // Attribution pill position (v1.33): bottom offset in dp
+    // from the map's bottom edge plus side. MainActivity's
+    // pill-stack layout lifts it above the undo/REC pills
+    // when they show, or parks it bottom-right in tight
+    // layouts so it never slides under the top card.
+    private int attributionBottomDp = 80;
+    private boolean attributionRight = false;
     // Night/red theme (v1.31): tiles are dimmed under a dark-red
     // wash drawn after the tile loop but before pins / guide /
     // blue dot, so markers stay full-brightness at night.
@@ -450,11 +454,51 @@ public class MapView extends View {
         invalidate();
     }
 
-    public void setAttributionLifted(boolean lifted) {
-        if (attributionLifted != lifted) {
-            attributionLifted = lifted;
+    public void setAttributionPosition(int bottomDp,
+                                       boolean rightAligned) {
+        if (attributionBottomDp != bottomDp
+                || attributionRight != rightAligned) {
+            attributionBottomDp = bottomDp;
+            attributionRight = rightAligned;
             invalidate();
         }
+    }
+
+    // Fit a lat/lon bounds in the view (v1.33, track Show on
+    // map / GPX import): centre on the bounds and pick the
+    // zoom that fits both spans with padding, capped at 17
+    // so a tiny track does not slam to max zoom. Bounds may
+    // cross the antimeridian (maxLon > 180 after unwrapping
+    // in the caller); centre longitude wraps back.
+    public void fitBounds(double minLat, double maxLat,
+                          double minLon, double maxLon) {
+        int w = getWidth();
+        int h = getHeight();
+        if (w == 0 || h == 0) {
+            setCenter((minLat + maxLat) / 2.0,
+                    (minLon + maxLon) / 2.0);
+            return;
+        }
+        double xSpan = Math.abs(maxLon - minLon) / 360.0;
+        double yTop = latToWorldY(maxLat, 0) / worldSize(0);
+        double yBottom = latToWorldY(minLat, 0) / worldSize(0);
+        double ySpan = Math.abs(yBottom - yTop);
+        double availW = Math.max(dp(80), w - dp(80)) / labelScale;
+        double availH = Math.max(dp(80), h - dp(170)) / labelScale;
+        double zoomX = xSpan > 0
+                ? Math.log(availW / (256.0 * xSpan))
+                        / Math.log(2.0)
+                : 17.0;
+        double zoomY = ySpan > 0
+                ? Math.log(availH / (256.0 * ySpan))
+                        / Math.log(2.0)
+                : 17.0;
+        double z = Math.min(zoomX, zoomY);
+        if (z > 17.0) z = 17.0;
+        double centreY = (yTop + yBottom) / 2.0 * worldSize(0);
+        setCenter(worldYToLat(centreY, 0),
+                (minLon + maxLon) / 2.0);
+        setZoom(z);
     }
 
     private float centerScreenY() {
@@ -775,26 +819,30 @@ public class MapView extends View {
         canvas.drawLine(ccx - dp(8), ccy, ccx + dp(8), ccy, crosshairPaint);
         canvas.drawLine(ccx, ccy - dp(8), ccx, ccy + dp(8), crosshairPaint);
 
-        // Required OpenStreetMap attribution, as a pill above the bottom bar.
+        // Required OpenStreetMap attribution, as a pill above
+        // the bottom bar. Position comes from MainActivity's
+        // pill-stack layout (v1.33): normally bottom-left at
+        // h-100..h-80, lifted above the undo/REC pills while
+        // they show, bottom-right in tight layouts.
         String attribution = "\u00A9 OpenStreetMap contributors";
         float attrW = attributionPaint.measureText(attribution);
-        // Bottom bar top is at h-76dp: the pill (h-100..h-80)
-        // clears it by 4dp. While the undo pill is shown (it spans
-        // h-140..h-84) the attribution lifts to h-168..h-148,
-        // 8dp clear above it (v1.22; the v1.21 lift was 12dp
-        // short and the text hid behind the undo pill).
-        float attrBottom = attributionLifted ? dp(148) : dp(80);
-        RectF attrPill = new RectF(dp(12), h - attrBottom - dp(20),
-                dp(12) + attrW + dp(16), h - attrBottom);
+        float attrBottom = dp(attributionBottomDp);
+        float attrLeft = attributionRight
+                ? w - dp(12) - attrW - dp(16) : dp(12);
+        RectF attrPill = new RectF(attrLeft,
+                h - attrBottom - dp(20),
+                attrLeft + attrW + dp(16), h - attrBottom);
         canvas.drawRoundRect(attrPill, dp(10), dp(10), attributionBgPaint);
-        canvas.drawText(attribution, dp(20), h - attrBottom - dp(6),
-                attributionPaint);
+        canvas.drawText(attribution, attrLeft + dp(8),
+                h - attrBottom - dp(6), attributionPaint);
     }
 
     // One track polyline with a white casing and start/end
-    // dots. Long tracks are decimated to ~4000 drawn points
+    // dots per segment (v1.33: no line crosses a segment
+    // break). Long tracks are decimated to ~4000 drawn points
     // and near-duplicate screen points skipped, so a 50k-point
-    // import still draws in one frame budget.
+    // import still draws in one frame budget; decimation
+    // always visits segment boundaries.
     private void drawTrack(Canvas canvas, Track track, int tz,
                            double scale, double cx, double cy,
                            Paint paint) {
@@ -806,39 +854,53 @@ public class MapView extends View {
         float lastX = 0;
         float lastY = 0;
         boolean started = false;
-        float startX = 0;
-        float startY = 0;
-        for (int i = 0; i < n; i += step) {
+        java.util.ArrayList<float[]> dots =
+                new java.util.ArrayList<float[]>();
+        int i = 0;
+        while (i < n) {
             Track.Point p = track.points.get(i);
-            latLonToScreen(p.lat, p.lon, tz, scale, cx, cy, pt);
-            if (!started) {
-                path.moveTo(pt[0], pt[1]);
-                startX = pt[0];
-                startY = pt[1];
-                started = true;
-            } else {
-                float dx = pt[0] - lastX;
-                float dy = pt[1] - lastY;
-                if (dx * dx + dy * dy < 4f && i + step < n) {
-                    continue; // under 2px from the last drawn point
+            if (Track.validLatLon(p.lat, p.lon)) {
+                latLonToScreen(p.lat, p.lon, tz, scale, cx, cy, pt);
+                if (!started || p.segmentStart) {
+                    if (started) {
+                        dots.add(new float[]{lastX, lastY});
+                    }
+                    path.moveTo(pt[0], pt[1]);
+                    dots.add(new float[]{pt[0], pt[1]});
+                    started = true;
+                    lastX = pt[0];
+                    lastY = pt[1];
+                } else {
+                    float dx = pt[0] - lastX;
+                    float dy = pt[1] - lastY;
+                    boolean dup = dx * dx + dy * dy < 4f;
+                    if (!dup || i == n - 1
+                            || track.points.get(i + 1).segmentStart) {
+                        path.lineTo(pt[0], pt[1]);
+                        lastX = pt[0];
+                        lastY = pt[1];
+                    }
                 }
-                path.lineTo(pt[0], pt[1]);
             }
-            lastX = pt[0];
-            lastY = pt[1];
+            if (i == n - 1) break;
+            int next = Math.min(n - 1, i + step);
+            for (int j = i + 1; j <= next; j++) {
+                if (track.points.get(j).segmentStart) {
+                    next = j - 1 > i ? j - 1 : j;
+                    break;
+                }
+            }
+            i = next;
         }
-        // Always end exactly at the final point.
-        Track.Point end = track.points.get(n - 1);
-        latLonToScreen(end.lat, end.lon, tz, scale, cx, cy, pt);
-        if (pt[0] != lastX || pt[1] != lastY) {
-            path.lineTo(pt[0], pt[1]);
-        }
+        if (!started) return;
+        dots.add(new float[]{lastX, lastY});
         canvas.drawPath(path, trackCasingPaint);
         canvas.drawPath(path, paint);
-        canvas.drawCircle(startX, startY, dp(4.5f), whitePaint);
-        canvas.drawCircle(startX, startY, dp(3f), paint);
-        canvas.drawCircle(pt[0], pt[1], dp(4.5f), whitePaint);
-        canvas.drawCircle(pt[0], pt[1], dp(3f), paint);
+        for (int d = 0; d < dots.size(); d++) {
+            float[] dot = dots.get(d);
+            canvas.drawCircle(dot[0], dot[1], dp(4.5f), whitePaint);
+            canvas.drawCircle(dot[0], dot[1], dp(3f), paint);
+        }
     }
 
     private void drawPin(Canvas canvas, float x, float y,

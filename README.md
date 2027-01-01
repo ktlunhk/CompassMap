@@ -17,7 +17,7 @@ Note: this modern Gradle setup no longer builds in old AIDE the way
 v1.14 did. The Java source style is unchanged; GitHub Actions is the
 release build path. Allow the Location permission when asked.
 
-Play status (v1.32, versionCode 33): **no signed AAB exists yet** and
+Play status (v1.33, versionCode 34): **no signed AAB exists yet** and
 `bundleRelease` is **unverified** — Gradle has not run on this tree;
 the first GitHub Actions run (once the workflow is in the repo) is
 the proof. Zip-only gaps the repo push cannot carry:
@@ -31,6 +31,26 @@ Phone screenshots for the listing are still needed. See
 `docs/PLAY_CHECKLIST.md`.
 
 ## Features
+- **v1.33 audit fixes**: REC/undo/attribution pill stack now
+  respects the top card (landscape guiding + recording no
+  longer covers the guide banner; tight layouts park
+  attribution bottom-right and put REC beside Undo). Pin
+  colour dots wrap to two rows so all six fit at 360dp.
+  Tools dismisses before Tracks, so track-delete Undo and
+  Show on map are never hidden behind it; Show on map and
+  GPX import fit the whole track. Recording: background/GPS
+  gaps over 60 s and impossible jumps start a new segment
+  (no straight leg, background time excluded from elapsed),
+  seed fix must be <=30 s old, persistence throttled with
+  flush on pause, stop is one atomic write. GPX import
+  preserves segment boundaries, rejects NaN/out-of-range
+  points, and parses fractional seconds of any digit count;
+  export writes one <trkseg> per segment. Privacy policy
+  (both copies) now covers recorded tracks/GPX. Smaller:
+  Units/Coordinates subtitles follow their pills, spot rows
+  unsqueezed (distance in subtitle, no chevron), DMS
+  coordinates shrink to fit instead of clipping seconds,
+  bearings never print 360. versionCode 34.
 - **v1.32 track recording + GPX, no-magnetometer fallback**:
   Tools gains Record track (live points/distance/elapsed,
   ~5 m sampling, poor-accuracy fixes skipped) with a red

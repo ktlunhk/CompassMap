@@ -13,6 +13,10 @@ import java.util.regex.Pattern;
 // optional <ele>/<time> children), which copes with the
 // pretty-printed and minified files real recorders produce.
 // Waypoints are counted but never imported as tracks.
+// Segment boundaries (<trkseg>/<trk>, v1.33) are preserved
+// as Track.Point.segmentStart so multi-segment files do not
+// merge into an inflated straight-line distance, and NaN /
+// out-of-range coordinates are rejected.
 public class Gpx {
 
     // Import cap: beyond this many track points the rest are
@@ -45,9 +49,16 @@ public class Gpx {
         }
         sb.append("  </metadata>\n  <trk>\n    <name>")
                 .append(escapeXml(track.name))
-                .append("</name>\n    <trkseg>\n");
+                .append("</name>\n");
+        boolean segmentOpen = false;
         for (int i = 0; i < track.points.size(); i++) {
             Track.Point p = track.points.get(i);
+            if (!Track.validLatLon(p.lat, p.lon)) continue;
+            if (!segmentOpen || p.segmentStart) {
+                if (segmentOpen) sb.append("    </trkseg>\n");
+                sb.append("    <trkseg>\n");
+                segmentOpen = true;
+            }
             sb.append(String.format(Locale.US,
                     "      <trkpt lat=\"%.6f\" lon=\"%.6f\">",
                     p.lat, p.lon));
@@ -63,14 +74,17 @@ public class Gpx {
             }
             sb.append("</trkpt>\n");
         }
+        if (!segmentOpen) sb.append("    <trkseg>\n");
         sb.append("    </trkseg>\n  </trk>\n</gpx>\n");
         return sb.toString();
     }
 
     // Parse a GPX document. All <trkpt> points (every track and
-    // segment) merge into one track, in file order. Returns a
-    // Result whose track is null when fewer than two usable
-    // track points were found.
+    // segment) merge into one track, in file order, with
+    // segmentStart set at each <trkseg>/<trk> boundary after
+    // the first point (v1.33). Returns a Result whose track
+    // is null when fewer than two usable track points were
+    // found.
     public static Result parse(String text, String fallbackName) {
         Result result = new Result();
         if (text == null) return result;
@@ -78,12 +92,21 @@ public class Gpx {
         String name = trackName(text);
         if (name == null || name.length() == 0) name = fallbackName;
         Track track = new Track(name, 0);
+        // Segment/track boundaries and points, in file order.
         // <trkpt ...> ... </trkpt> or self-closing <trkpt .../>.
-        Pattern pointPattern = Pattern.compile(
-                "<trkpt\\b([^>]*?)(/>|>(.*?)</trkpt\\s*>)",
+        Pattern tokenPattern = Pattern.compile(
+                "<trkseg(?=[\\s>])[^>]*>|</trkseg\\s*>"
+                        + "|<trk(?=[\\s>])[^>]*>|</trk\\s*>"
+                        + "|<trkpt\\b([^>]*?)(/>|>(.*?)</trkpt\\s*>)",
                 Pattern.DOTALL);
-        Matcher matcher = pointPattern.matcher(text);
+        Matcher matcher = tokenPattern.matcher(text);
+        boolean pendingBreak = false;
         while (matcher.find()) {
+            String token = matcher.group();
+            if (!token.startsWith("<trkpt")) {
+                if (!track.points.isEmpty()) pendingBreak = true;
+                continue;
+            }
             if (track.points.size() >= MAX_POINTS) {
                 result.truncated = true;
                 break;
@@ -93,9 +116,8 @@ public class Gpx {
             Double lat = attribute(attrs, "lat");
             Double lon = attribute(attrs, "lon");
             if (lat == null || lon == null
-                    || lat.doubleValue() < -90 || lat.doubleValue() > 90
-                    || lon.doubleValue() < -180
-                    || lon.doubleValue() > 180) {
+                    || !Track.validLatLon(lat.doubleValue(),
+                            lon.doubleValue())) {
                 continue;
             }
             double ele = Double.NaN;
@@ -105,6 +127,7 @@ public class Gpx {
                 if (eleText != null) {
                     try {
                         ele = Double.parseDouble(eleText.trim());
+                        if (Double.isInfinite(ele)) ele = Double.NaN;
                     } catch (NumberFormatException e) {
                         ele = Double.NaN;
                     }
@@ -112,8 +135,12 @@ public class Gpx {
                 String timeText = childText(body, "time");
                 if (timeText != null) time = parseTime(timeText.trim());
             }
-            track.points.add(new Track.Point(lat.doubleValue(),
-                    lon.doubleValue(), ele, time));
+            Track.Point point = new Track.Point(lat.doubleValue(),
+                    lon.doubleValue(), ele, time);
+            point.segmentStart = pendingBreak
+                    && !track.points.isEmpty();
+            pendingBreak = false;
+            track.points.add(point);
         }
         if (track.points.size() < 2) return result;
         long first = track.points.get(0).time;
@@ -185,8 +212,20 @@ public class Gpx {
     }
 
     // Accepts the ISO forms recorders emit: optional fractional
-    // seconds, Z or a numeric offset. 0 when unparseable.
+    // seconds (any digit count, normalised to millis, v1.33),
+    // Z or a numeric offset. 0 when unparseable.
     static long parseTime(String text) {
+        Matcher frac = Pattern.compile(
+                "^(.*T\\d{2}:\\d{2}:\\d{2})\\.(\\d+)(.*)$")
+                .matcher(text);
+        if (frac.matches()) {
+            String digits = frac.group(2);
+            if (digits.length() > 3) {
+                digits = digits.substring(0, 3);
+            }
+            while (digits.length() < 3) digits = digits + "0";
+            text = frac.group(1) + "." + digits + frac.group(3);
+        }
         String[] patterns = new String[]{
                 "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
                 "yyyy-MM-dd'T'HH:mm:ss'Z'",

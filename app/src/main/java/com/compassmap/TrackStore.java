@@ -10,11 +10,13 @@ import java.util.ArrayList;
 
 // Saves / loads tracks in SharedPreferences as JSON (v1.32),
 // mirroring SpotStore. Saved tracks live under tracks_json;
-// the in-progress recording is rewritten under recording_json
-// on every accepted point, so if Android kills the app
-// mid-recording the points so far survive and are restored
-// as a saved track on the next start. Points are compact
-// [lat, lon, ele, time] arrays (ele null = unknown).
+// the in-progress recording is kept under recording_json
+// (rewritten throttled, flushed on pause, v1.33), so if
+// Android kills the app mid-recording the points so far
+// survive and are restored as a saved track on the next
+// start. Points are compact [lat, lon, ele, time] arrays
+// (ele null = unknown), with a fifth element 1 marking a
+// segment start (v1.33; older rows simply lack it).
 public class TrackStore {
     private static final String PREFS = "compassmap_tracks";
     private static final String KEY_TRACKS = "tracks_json";
@@ -91,6 +93,32 @@ public class TrackStore {
         }
     }
 
+    // Stop-recording write (v1.33): saved tracks and the
+    // recording clear land in ONE editor transaction, so a
+    // kill between two async writes can neither lose the
+    // finished track nor resurrect it as a recovered one.
+    public static void saveTracksAndClearRecording(
+            Context ctx, ArrayList<Track> list) {
+        if (ctx == null || list == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (int i = 0; i < list.size(); i++) {
+                try {
+                    JSONObject o = toJson(list.get(i));
+                    if (o != null) arr.put(o);
+                } catch (Exception e) {
+                    // Skip this entry, keep the others.
+                }
+            }
+            SharedPreferences sp = ctx.getSharedPreferences(
+                    PREFS, Context.MODE_PRIVATE);
+            sp.edit().putString(KEY_TRACKS, arr.toString())
+                    .remove(KEY_RECORDING).apply();
+        } catch (Exception e) {
+            // Saving a track must never crash the app.
+        }
+    }
+
     public static void clearRecording(Context ctx) {
         try {
             SharedPreferences sp = ctx.getSharedPreferences(
@@ -126,6 +154,7 @@ public class TrackStore {
                 row.put(p.ele);
             }
             row.put(p.time);
+            if (p.segmentStart) row.put(1);
             pts.put(row);
         }
         o.put("points", pts);
@@ -152,7 +181,10 @@ public class TrackStore {
                 double ele = row.isNull(2)
                         ? Double.NaN : row.optDouble(2, Double.NaN);
                 long time = row.optLong(3, 0);
-                track.points.add(new Track.Point(lat, lon, ele, time));
+                Track.Point point =
+                        new Track.Point(lat, lon, ele, time);
+                point.segmentStart = row.optInt(4, 0) == 1;
+                track.points.add(point);
             } catch (Exception e) {
                 // Skip this point, keep the rest.
             }

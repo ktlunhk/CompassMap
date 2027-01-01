@@ -6,6 +6,13 @@ import java.util.ArrayList;
 // Android imports) so GPX export/import can be sanity-tested
 // on a desktop JVM. Points keep elevation NaN when the fix or
 // file did not carry one.
+//
+// Segments (v1.33): a point with segmentStart=true begins a
+// new segment; no distance, duration or drawn line crosses
+// the break before it. GPX import sets it at <trkseg>/<trk>
+// boundaries and the recorder sets it after a background/GPS
+// gap, so neither inflates the stats with a straight leg
+// across the gap. The first point is implicitly a start.
 public class Track {
 
     public static class Point {
@@ -13,6 +20,7 @@ public class Track {
         public double lon;
         public double ele; // metres, NaN = unknown
         public long time; // epoch millis, 0 = unknown
+        public boolean segmentStart = false;
 
         public Point(double lat, double lon, double ele, long time) {
             this.lat = lat;
@@ -32,26 +40,44 @@ public class Track {
         this.startTime = startTime;
     }
 
-    // Total path length in metres (haversine, mean Earth radius).
+    public static boolean validLatLon(double lat, double lon) {
+        return !Double.isNaN(lat) && !Double.isNaN(lon)
+                && !Double.isInfinite(lat) && !Double.isInfinite(lon)
+                && lat >= -90 && lat <= 90
+                && lon >= -180 && lon <= 180;
+    }
+
+    // Total path length in metres (haversine, mean Earth
+    // radius), summed within segments only.
     public double distanceMetres() {
         double total = 0;
         for (int i = 1; i < points.size(); i++) {
             Point a = points.get(i - 1);
             Point b = points.get(i);
+            if (b.segmentStart) continue;
+            if (!validLatLon(a.lat, a.lon)
+                    || !validLatLon(b.lat, b.lon)) {
+                continue;
+            }
             total += haversineMetres(a.lat, a.lon, b.lat, b.lon);
         }
         return total;
     }
 
-    // Last point time - first point time; falls back to the
-    // start time for a single-point track. 0 when unknown.
+    // Sum of within-segment durations (last-first per segment
+    // via consecutive point times), so background pauses and
+    // GPX segment gaps do not count. 0 when times unknown.
     public long durationMillis() {
-        if (points.isEmpty()) return 0;
-        long first = points.get(0).time;
-        long last = points.get(points.size() - 1).time;
-        if (first <= 0) first = startTime;
-        if (last <= first) return 0;
-        return last - first;
+        long total = 0;
+        for (int i = 1; i < points.size(); i++) {
+            Point a = points.get(i - 1);
+            Point b = points.get(i);
+            if (b.segmentStart) continue;
+            if (a.time > 0 && b.time > a.time) {
+                total += b.time - a.time;
+            }
+        }
+        return total;
     }
 
     public static double haversineMetres(double lat1, double lon1,
